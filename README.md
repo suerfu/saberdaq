@@ -34,6 +34,15 @@ The library is written to `lib/libsaberdaq.so`, which is where the configuration
 `cfg/` load it from, so polaris must be started from the saberdaq directory. After upgrading
 polaris, rebuild saberdaq: a library built against an older polaris will not load.
 
+The build also compiles the H5FileManager examples (`h5manager/test/`, disable with
+`-DSABERDAQ_BUILD_EXAMPLES=OFF`). `ctest --test-dir build` runs them together with the
+Python tests of the monitor/viewer package. h5manager can also be built on its own, which
+needs only HDF5:
+
+```
+cmake -S h5manager -B h5manager/build && cmake --build h5manager/build
+```
+
 `sudo cmake --install build` additionally installs the library and headers, and puts
 `saberdaq-monitor.py` and `saberdaq-viewer.py` in the system `bin` directory.
 

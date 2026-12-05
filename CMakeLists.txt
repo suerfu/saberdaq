@@ -7,6 +7,12 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
+option(SABERDAQ_BUILD_EXAMPLES "Build the h5manager examples" ON)
+option(SABERDAQ_BUILD_TESTS "Build and register the tests (ctest)" ON)
+if(SABERDAQ_BUILD_TESTS)
+    enable_testing()
+endif()
+
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "Build type" FORCE)
 endif()
@@ -31,46 +37,30 @@ if(NOT CAENVME_INCLUDE_DIR OR NOT CAENVME_LIBRARY)
     message(FATAL_ERROR "CAENVMElib not found (CAENVMElib.h / libCAENVME.so)")
 endif()
 
-# HDF5 with C++ support, by default the HDF Group build in /usr/local/HDF_Group.
-set(SABERDAQ_HDF5_ROOT "/usr/local/HDF_Group/HDF5/1.14.6" CACHE PATH "HDF5 installation prefix (built with C++ support)")
-find_path(HDF5_CXX_INCLUDE_DIR H5Cpp.h HINTS ${SABERDAQ_HDF5_ROOT}/include NO_DEFAULT_PATH)
-find_path(HDF5_CXX_INCLUDE_DIR H5Cpp.h PATH_SUFFIXES hdf5/serial)
-foreach(lib hdf5 hdf5_cpp hdf5_hl)
-    find_library(HDF5_${lib}_LIBRARY ${lib} HINTS ${SABERDAQ_HDF5_ROOT}/lib NO_DEFAULT_PATH)
-    find_library(HDF5_${lib}_LIBRARY ${lib} PATH_SUFFIXES hdf5/serial)
-    if(NOT HDF5_${lib}_LIBRARY)
-        message(FATAL_ERROR "HDF5 library ${lib} not found; set -DSABERDAQ_HDF5_ROOT=<HDF5 prefix>")
-    endif()
-    list(APPEND HDF5_CXX_LIBRARIES ${HDF5_${lib}_LIBRARY})
-endforeach()
-if(NOT HDF5_CXX_INCLUDE_DIR)
-    message(FATAL_ERROR "H5Cpp.h not found; set -DSABERDAQ_HDF5_ROOT=<HDF5 prefix>")
-endif()
-message(STATUS "HDF5: ${HDF5_CXX_INCLUDE_DIR}")
+# HDF5 with C++ support (SABERDAQ_HDF5_ROOT), as target saberdaq_hdf5
+include(${PROJECT_SOURCE_DIR}/cmake/saberdaq_hdf5.cmake)
 
 
 #------- library ------------------------------------------------------------------
 # Real-time graphics and the event viewer are Python programs (see python/); the
 # SaberGraphics module only streams events to them, so ROOT is no longer needed.
 
-file(GLOB SABERDAQ_SOURCES CONFIGURE_DEPENDS
-    "${PROJECT_SOURCE_DIR}/src/*.cpp"
-    "${PROJECT_SOURCE_DIR}/h5manager/src/*.cpp"
-)
+# HDF5 file manager (static library) and its examples
+add_subdirectory(h5manager)
+
+file(GLOB SABERDAQ_SOURCES CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/src/*.cpp")
 
 add_library(saberdaq SHARED ${SABERDAQ_SOURCES})
 target_include_directories(saberdaq PUBLIC
     $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
-    $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/h5manager/include>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/saberdaq>
     ${CAENVME_INCLUDE_DIR}
-    ${HDF5_CXX_INCLUDE_DIR}
 )
 target_compile_options(saberdaq PRIVATE -Wall)
 target_link_libraries(saberdaq PUBLIC
     polaris::polaris
     ${CAENVME_LIBRARY}
-    ${HDF5_CXX_LIBRARIES}
+    h5manager
 )
 
 # The configuration files load the module as ./lib/libsaberdaq.so (relative to the
@@ -80,6 +70,16 @@ set_target_properties(saberdaq PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY ${SABERDAQ_LIB_DIR}
     INSTALL_RPATH_USE_LINK_PATH ON
 )
+
+
+#------- tests --------------------------------------------------------------------
+
+if(SABERDAQ_BUILD_TESTS)
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_FOUND)
+        add_test(NAME saberview COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/python/test_saberview.py)
+    endif()
+endif()
 
 
 #------- installation -------------------------------------------------------------
