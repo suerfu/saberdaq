@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+"""Unit tests for the saberview package:  python3 -m pytest python/  (or run this file)."""
+
+import json
+import os
+import socket
+import struct
+import sys
+import tempfile
+import threading
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import numpy as np                                      # noqa: E402
+
+from saberview.pulse import analyze, baseline_window    # noqa: E402
+from saberview.stream import MAGIC, decode, read_message, LiveClient    # noqa: E402
+
+
+def synthetic(n=2500, pre=250, base=3980.0, amp=500.0, tau=250.0, rise=20.0, noise=1.5, pol=-1, seed=1):
+    rng = np.random.default_rng(seed)
+    t = (np.arange(n) - pre) * 4.0
+    shape = np.where(t > 0, np.exp(-t / tau) - np.exp(-t / rise), 0.0)
+    shape /= shape.max()
+    return np.round(base + pol * amp * shape + rng.normal(0, noise, n)).astype(np.int32)
+
+
+def message(boards, matrices, index=7):
+    header = {"event_index": index, "timestamp": 123, "sampling_period_ns": 4.0, "boards": boards}
+    h = json.dumps(header).encode()
+    payload = b"".join(np.asarray(m, dtype="<u2").tobytes() for m in matrices)
+    return MAGIC + struct.pack("<I", len(h)) + h + payload
+
+
+class TestPulse(unittest.TestCase):
+
+    def test_negative_pulse(self):
+        w = synthetic()
+        p = analyze(w, 4.0, pre_trigger=250, polarity=-1)
+        self.assertTrue(p.found)
+        self.assertAlmostEqual(p.baseline, 3980, delta=0.5)
+        self.assertAlmostEqual(p.baseline_rms, 1.5, delta=0.3)
+        self.assertAlmostEqual(p.amplitude, 500, delta=10)
+        self.assertEqual(p.raw_min, w.min())
+        self.assertEqual(p.raw_max, w.max())
+        # integral of A*(exp(-t/tau) - exp(-t/rise))/norm over the full pulse
+        t = np.arange(0, 20000, 0.1)
+        shape = np.exp(-t / 250) - np.exp(-t / 20)
+        expected = 500 * shape.sum() * 0.1 / shape.max()
+        self.assertAlmostEqual(p.integral, expected, delta=0.05 * expected)
+        self.assertLess(p.start, 255)
+        self.assertGreater(p.end, 250 + 3 * 250 / 4)        # tail of at least 3 decay times
+        self.assertAlmostEqual(p.fall_time, 250 * np.log(9), delta=40)
+        self.assertGreater(p.rise_time, 10)
+        self.assertLess(p.rise_time, 80)
+        self.assertFalse(p.saturated)
+        self.assertAlmostEqual(p.cumulative[-1], p.total_integral + np.sum(p.signal[:p.baseline_end]) * 4,
+                               delta=1e-6 * abs(p.cumulative[-1]) + 1e-6)
+
+    def test_polarity_detection(self):
+        self.assertEqual(analyze(synthetic(pol=-1)).polarity, -1)
+        self.assertEqual(analyze(synthetic(pol=+1, base=200)).polarity, 1)
+
+    def test_noise_only(self):
+        p = analyze(synthetic(amp=0), pre_trigger=250, polarity=-1)
+        self.assertFalse(p.found)
+        self.assertEqual(p.integral, 0)
+        self.assertIsNone(p.start)
+
+    def test_saturation(self):
+        w = synthetic(amp=5000)
+        w = np.clip(w, 0, 4095)
+        self.assertTrue(analyze(w, polarity=-1).saturated)
+
+    def test_baseline_window(self):
+        self.assertEqual(baseline_window(2500, 250), 238)
+        self.assertEqual(baseline_window(2500, 20), 250)
+        self.assertEqual(baseline_window(2500, None), 250)
+        self.assertEqual(baseline_window(50, None), 16)
+
+
+class TestStream(unittest.TestCase):
+
+    BOARDS = [
+        {"index": 0, "channels": [0, 3], "samples": 5, "labels": ["a", "b"], "thresholds": [10, 20],
+         "pre_trigger_samples": 2, "trigger_over_threshold": False, "counter": 4, "board_id": 0},
+        {"index": 1, "channels": [1], "samples": 3, "trigger_over_threshold": True},
+    ]
+
+    def matrices(self):
+        return [np.arange(10).reshape(2, 5) | 0xF000, np.array([[7, 8, 9]])]
+
+    def check(self, ev):
+        self.assertEqual(ev.index, 7)
+        self.assertEqual(ev.keys(), [(0, 0), (0, 3), (1, 1)])
+        w = ev.get(0, 3)
+        np.testing.assert_array_equal(w.samples, [5, 6, 7, 8, 9])     # upper 4 bits masked
+        self.assertEqual((w.label, w.threshold, w.pre_trigger, w.polarity), ("b", 20, 2, -1))
+        self.assertEqual(ev.get(1, 1).polarity, 1)
+        np.testing.assert_array_equal(ev.get(1, 1).samples, [7, 8, 9])
+        self.assertEqual(ev.boards[0]["counter"], 4)
+
+    def test_decode_from_socket(self):
+        a, b = socket.socketpair()
+        try:
+            a.sendall(message(self.BOARDS, self.matrices()))
+            self.check(decode(*read_message(b)))
+        finally:
+            a.close()
+            b.close()
+
+    def test_live_client(self):
+        srv = socket.socket()
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        port = srv.getsockname()[1]
+
+        def serve():
+            c, _ = srv.accept()
+            for k in range(3):
+                c.sendall(message(self.BOARDS, self.matrices(), index=7))
+            c.close()
+
+        threading.Thread(target=serve, daemon=True).start()
+        client = LiveClient("127.0.0.1", port)
+        client.start()
+        try:
+            ev = client.wait_for_event(0, timeout=5)
+            self.assertIsNotNone(ev)
+            self.check(ev)
+        finally:
+            client.stop()
+            srv.close()
+
+
+class TestH5(unittest.TestCase):
+
+    def test_read(self):
+        try:
+            import h5py
+        except ImportError:
+            self.skipTest("h5py not installed")
+        from saberview.h5file import H5EventFile
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "t.hdf5")
+            with h5py.File(path, "w") as f:
+                g = f.create_group("adc_0")
+                g.attrs["channel_index"] = np.array([0, 2], dtype=np.int32)
+                g.attrs["channel_label"] = np.array([b"NaI", b"noise"])
+                g.attrs["channel_threshold"] = np.array([3950, 4030], dtype=np.int32)
+                g.attrs["nb_pre_trigger_sample"] = 250
+                g.attrs["board_sampling_rate"] = 250e6
+                g.attrs["trigger_polarity"] = 0
+                for k in (10, 2):       # sorted numerically, not by name
+                    data = np.full((2, 2500), 3980 + k, dtype=np.uint16)
+                    data[0] = synthetic() + k
+                    ds = g.create_dataset(f"event_{k}", data=data)
+                    ds.attrs["counter"] = k
+                    ds.attrs["timestamp"] = 1000 + k
+            h = H5EventFile(path)
+            self.assertEqual(len(h), 2)
+            self.assertEqual(h.channel_keys(), [(0, 0), (0, 2)])
+            ev = h[0]
+            self.assertEqual(ev.boards[0]["counter"], 2)
+            self.assertEqual(ev.timestamp, 1002)
+            w = ev.get(0, 0)
+            self.assertEqual((w.label, w.threshold, w.pre_trigger, w.polarity, w.sampling_ns),
+                             ("NaI", 3950, 250, -1, 4.0))
+            self.assertTrue(analyze(w.samples, w.sampling_ns, w.pre_trigger, w.polarity).found)
+            self.assertEqual(h[1].get(0, 2).samples[0], 3990)
+            with self.assertRaises(IndexError):
+                h[2]
+            h.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

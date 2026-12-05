@@ -43,3 +43,6 @@ build/
 
 # CMake temporary files
 build
+
+# Python
+__pycache__/

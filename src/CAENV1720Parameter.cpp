@@ -1,8 +1,11 @@
+#include <fstream>
 #include <iostream>
+#include <sstream>
 #include <cstring>
 #include <cmath>
 
 #include "CAENV1720Parameter.h"
+#include "plrsLogger.h"
 
 using namespace std;
 
@@ -165,7 +168,7 @@ void CAENV1720Parameter::SetParamFromConfig( ConfigParser* p, string dir){
 
     // if didn't find the required directory, return default settings.
     if( !p->Find(dir) && !p->Find("/module/daq/board*/") ){
-        p->Print( " In the config file did not find parameters for V1720. Using defaults.\n", ERR);
+        plrsLogger::Instance().Print( " In the config file did not find parameters for V1720. Using defaults.\n", ERR);
         return ;
     }
 
