@@ -1,116 +1,208 @@
-# Converted from v1720.cfg by cfg2toml.py
+# =========================================================================================
+#  saberdaq configuration template: CAEN V1720 digitizer(s), optional V1495 logic trigger
+# =========================================================================================
+#
+#  Copy this file and edit it for a new setup:
+#      cp cfg/v1720.toml cfg/my_setup.toml
+#      polaris --cfg cfg/my_setup.toml --output run.hdf5 -t 600
+#
+#  Every parameter that saberdaq reads is listed below with its meaning. Lines starting with
+#  # are comments; commented-out tables (e.g. board1) are examples to enable when needed.
+#
+#  Useful commandline options (see also: polaris -h):
+#      --output foo.hdf5          output file name; otherwise <prefix>_YYYYMMDD_HHMMSS.hdf5
+#      --prefix name              file name prefix when --output is not given (default "Default")
+#      --comment "text"           stored as the "comment" attribute of the HDF5 file
+#      -e N, --event N            stop after N events
+#      -t N, --time N             stop after N seconds of run time
+#      --no-input                 no keyboard commands (stop with -t, -e or Ctrl+C)
+#      -s, --set KEY=VALUE        override any parameter of this file without editing it, e.g.
+#                                 --set module.daq.board0.channel0.threshold=3950
+#
+#  Data flow: daq (digitizer readout) -> recorder (HDF5 file) -> graphics (live stream) -> daq.
+#  The last link returns the event buffers to the daq module, so the chain must be a loop.
+#  To run without a module, set its enable = false and connect the previous module directly
+#  to the next one with next_module.
+#
+#  Wildcards and precedence
+#      [module.daq."board*"]              default board settings for all boards
+#      [module.daq."board*"."channel*"]   default channel settings for all channels of all boards
+#      [module.daq.boardN."channel*"]     default channel settings for the channels of board N
+#      [module.daq.boardN.channelM]       settings of one channel
+#  The more specific table wins. The quotes around board* and channel* are required in TOML.
+#
+#  Numbers can be written in decimal (4000) or hexadecimal (0x32100000).
 
-[module.graphics]
-lib = "./lib/libsaberdaq.so"
-fcn = "SaberGraphics"
-enable = true
-next_module = "daq"
+# -----------------------------------------------------------------------------------------
+#  Modules
+# -----------------------------------------------------------------------------------------
 
-[module.graphics.analysis]
-enable = false
-
-[module.graphics.analysis.roi]
-enable = true
-threshold = 20
-window = 750
-pre_window = 20
-post_window = 20
-pre_win_var_threshold = 3
-post_win_var_threshold = 3
-hist_range = [10000, 0, -1000000]
-
-[module.graphics.analysis.spe]
-enable = true
-threshold = 5
-window = 10
-pre_window = 15
-post_window = 15
-pre_win_var_threshold = 3
-post_win_var_threshold = 3
-hist_range = [200, 0, -100]
-search_begin = 5
-
-[module.recorder]
-lib = "./lib/libsaberdaq.so"
-fcn = "SaberHDF5Recorder"
-enable = true
-next_module = "graphics"
-
+# Digitizer readout.
 [module.daq]
-lib = "./lib/libsaberdaq.so"
-fcn = "SaberDAQ"
-enable = true
-next_module = "recorder"
+    lib = "./lib/libsaberdaq.so"
+    fcn = "SaberDAQ"                # SaberSimDAQ simulates a digitizer (no hardware, see sim_gui.toml)
+    enable = true
+    next_module = "recorder"
 
-[module.daq.connection0]
-type = "vme_optical_link"   # vme_optical_link or vme_usb
-link_number = 0
-board_number = 0
+    # ---- VME connections ------------------------------------------------------------------
+    # One table per VME bridge, named connection<anything>. Boards and the logic trigger refer
+    # to it by name with connect_via.
+    [module.daq.connection0]
+        type = "vme_optical_link"   # "vme_optical_link" (A2818/A3818 CONET to V2718 or the board)
+                                    # or "vme_usb" (A4818 USB adapter)
+        link_number = 0             # optical: link number of the PCIe card;
+                                    # vme_usb: PID of the A4818 (physical label on the adapter, e.g. 59704)
+        board_number = 0            # node number in the optical daisy chain (0 for the first)
 
-[module.daq.board0]
-enable = true
-connect_via = "connection0"
-link_number = 0
-board_number = 0
-address = 0x32100000
-trigger_over_threshold = false
-trigger_overlap = false
-coin_level = 1
-coin_window = 0
-run_mode = "register_controlled"
-software_trigger_enable = true
-external_trigger_enable = false
-fp_software_trigger_out_enable = false
-fp_external_trigger_out_enable = false
-logic_TTL = true
-LVDS_IO_out = false
-custom_size_enable = true
-pre_trigger_window_us = 1   # minimum 0.016, previously 1
-post_trigger_window_us = 6   # minimum is about 0.3, previously 6
+    # Example of a USB connection through an A4818 adapter:
+    # [module.daq.connection1]
+    #     type = "vme_usb"
+    #     link_number = 59704      # A4818 PID
+    #     board_number = 0
 
-[module.daq.board0.channel0]
-enable = true
-threshold = 4000
-time_cross_threshold = 0
-DAC = 7750   # with 7750, baseline is close to 3980
-local_trigger_enable = true
-fp_local_trigger_out_enable = false
-label = "PMT0"
+    # ---- V1720 digitizer ------------------------------------------------------------------
+    # One table per board, named board<N>. Only boards with enable = true are read out.
+    # 8 channels, 12-bit ADC (0-4095), 250 MS/s (4 ns per sample).
+    [module.daq.board0]
+        enable = true
+        connect_via = "connection0" # name of a connection table, or "direct" to use the
+                                    # link_number / board_number below
+        link_number = 0             # used with connect_via = "direct"
+        board_number = 0            # used with connect_via = "direct"
+        address = 0x32100000        # VME base address (rotary switches on the board)
 
-[module.daq.board0.channel1]
-enable = true
-threshold = 4000   # 3840
-time_cross_threshold = 0
-DAC = 6250   # with 7750, baseline is close to 3980
-local_trigger_enable = true
-fp_local_trigger_out_enable = false
-label = "PMT1"
+        # trigger
+        trigger_over_threshold = false  # true: trigger when the signal rises above threshold
+                                        # (positive pulses); false: when it falls below
+                                        # (negative pulses, e.g. PMTs)
+        trigger_overlap = false     # accept a new trigger while the previous event is acquired
+        coin_level = 1              # self-trigger when MORE than coin_level channels are over
+                                    # threshold (0 = any single channel), at most 7
+        coin_window = 0             # coincidence window in clock cycles, at most 15
+        software_trigger_enable = true      # needed for the periodic software trigger below
+        external_trigger_enable = false     # TRG IN on the front panel triggers the board
+        fp_software_trigger_out_enable = false  # copy software triggers to TRG OUT
+        fp_external_trigger_out_enable = false  # copy external triggers to TRG OUT
 
-[module.daq.board0.channel2]
-enable = false
-threshold = 1024
-time_cross_threshold = 0x76
-DAC = 0x765
-local_trigger_enable = false
-fp_local_trigger_out_enable = false
+        # front panel
+        logic_TTL = true            # true: TTL levels on the LEMO connectors; false: NIM
+        LVDS_IO_out = false         # true: LVDS connector is an output
 
-[module.daq.logic_trigger]
-enable = false
-connect_via = "daisy_chain"   # connection0,
-address = 0x10000000
-trigger_mode = "pc"   # crystal, pc, veto, calibration
-enable_crystal_retrigger = false
-enable_pc_retrigger = true
-veto_mask = 0x3
-majority_level = 2
-signal_delay = 1
-trigger_time = 2
-crystal_gate_length = 0x1
-pc_gate_length = 0x6
-dead_time = 0xff
-veto_time = 0xff
+        # acquisition
+        run_mode = "register_controlled"    # "register_controlled": started by software
+                                            # "first_trigger_controlled": started by the first
+                                            # trigger (for synchronising several boards)
 
-[module.daq.periodic_trigger]
-enable = true
-source = "software"   # fpga or software
-rate = 1000   # rate in ms
+        # event window: converted to samples (250 per us), rounded down to a multiple of 4
+        pre_trigger_window_us = 1   # before the trigger, minimum 0.016
+        post_trigger_window_us = 6  # after the trigger, minimum about 0.3
+        custom_size_enable = true   # true: record exactly pre + post; false: the post-trigger
+                                    # part is extended to fill the memory buffer (1024 * 2^k samples)
+
+        # ---- channels (channel0 ... channel7) ----------------------------------------------
+        # Channels not listed take the "channel*" defaults; without defaults they are disabled.
+        [module.daq.board0.channel0]
+            enable = true           # record this channel
+            label = "PMT0"          # name of the input, stored in the file and shown by the viewers
+            threshold = 4000        # trigger threshold in ADC counts (0-4095); for negative
+                                    # pulses set it a little below the baseline
+            time_cross_threshold = 0    # samples the signal must stay beyond threshold to trigger
+            DAC = 7750              # DC offset (0-65535); moves the baseline. With 7750 the
+                                    # baseline is close to 3980 counts.
+            local_trigger_enable = true     # this channel's threshold can trigger the board
+            fp_local_trigger_out_enable = false # its local trigger also goes to TRG OUT
+
+        [module.daq.board0.channel1]
+            enable = true
+            label = "PMT1"
+            threshold = 4000
+            time_cross_threshold = 0
+            DAC = 6250
+            local_trigger_enable = true
+            fp_local_trigger_out_enable = false
+
+        # Defaults for the other channels of board0 (channel2 ... channel7).
+        [module.daq.board0."channel*"]
+            enable = false
+            threshold = 1024
+            time_cross_threshold = 0
+            DAC = 7750
+            local_trigger_enable = false
+            fp_local_trigger_out_enable = false
+
+    # A second digitizer: copy board0, give it its own address and enable it.
+    # [module.daq.board1]
+    #     enable = true
+    #     connect_via = "connection0"
+    #     address = 0x32110000
+    #     ...
+
+    # Defaults for all boards. Do not set enable here: "board*" would itself be taken as a board.
+    # [module.daq."board*"]
+    #     trigger_over_threshold = false
+    #     pre_trigger_window_us = 1
+    #     post_trigger_window_us = 6
+
+    # ---- V1495 logic trigger (optional) ---------------------------------------------------
+    # FPGA board that forms the global trigger from crystal (NaI) and liquid/plastic
+    # scintillator (pc) discriminator signals. The timing values are register settings in
+    # units of the V1495 firmware clock.
+    [module.daq.logic_trigger]
+        enable = false
+        connect_via = "connection0" # name of a connection table
+        address = 0x10000000        # VME base address
+        trigger_mode = "pc"         # "crystal": crystal coincidence only
+                                    # "pc": scintillator majority only
+                                    # "veto": crystal coincidence vetoed by the scintillators
+                                    # "calibration": crystal coincidence OR scintillator majority
+        enable_crystal_retrigger = false    # extend the crystal gate on a new signal
+        enable_pc_retrigger = true          # extend the scintillator gate on a new signal
+        veto_mask = 0x3             # bit mask of the scintillator inputs that are used
+        majority_level = 2          # scintillator inputs required for the majority trigger
+        signal_delay = 1            # delay of the crystal coincidence, to allow for the veto
+        trigger_time = 2            # length of the trigger output
+        crystal_gate_length = 0x1   # crystal coincidence window
+        pc_gate_length = 0x6        # scintillator coincidence window
+        dead_time = 0xff            # dead time after a trigger
+        veto_time = 0xff            # veto window (veto mode only)
+
+    # ---- periodic trigger (optional) ------------------------------------------------------
+    # Triggers at a fixed interval, e.g. to record baselines and noise.
+    [module.daq.periodic_trigger]
+        enable = true
+        source = "software"         # "software" (needs software_trigger_enable = true on the
+                                    # boards) or "fpga" (generated by the V1495)
+        period = 1000               # interval between triggers in milliseconds
+
+
+# Writes the events to an HDF5 file (name from --output or --prefix, see above).
+# SaberRawRecorder writes the raw binary format instead.
+[module.recorder]
+    lib = "./lib/libsaberdaq.so"
+    fcn = "SaberHDF5Recorder"
+    enable = true
+    next_module = "graphics"
+
+
+# Streams events to python/saberdaq-monitor.py and python/saberdaq-viewer.py --live.
+# Streaming never slows down data taking: events are sent at most every update_interval.
+[module.graphics]
+    lib = "./lib/libsaberdaq.so"
+    fcn = "SaberGraphics"
+    enable = true
+    next_module = "daq"
+    port = 6510                     # TCP port the viewers connect to
+    bind = "127.0.0.1"              # "0.0.0.0" to allow viewers on other computers
+    update_interval = 0.2           # seconds between events sent to the viewers
+
+
+# -----------------------------------------------------------------------------------------
+#  Setup description (optional)
+# -----------------------------------------------------------------------------------------
+# Tables outside [module] are not used by the DAQ. They are stored in the HDF5 file, each as
+# a group with one attribute per parameter, to document the run. Add any tables you like.
+#
+# [setup]
+#     location = "lab"
+#     detector = "NaI crystal with two PMTs"
+#     pmt_voltage = [1200, 1250]

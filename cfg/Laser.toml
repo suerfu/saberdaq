@@ -1,0 +1,99 @@
+# =========================================================================================
+#  Laser (or LED) light study with an external trigger
+# =========================================================================================
+#
+#  The laser driver's sync output goes to TRG IN of the V1720; every laser pulse triggers
+#  one event. Self-trigger (channel thresholds) and the periodic trigger are off, so only
+#  laser events are recorded.
+#
+#      polaris --cfg cfg/Laser.toml --output laser.hdf5 -e 100000
+#      python/saberdaq-viewer.py --live          # check the pulse position while running
+#
+#  For the meaning of every DAQ parameter see the template cfg/v1720.toml.
+#
+#  The [roi] / [spe] tables at the end hold the pulse-finding parameters for the analysis
+#  of laser data. They are not used by the DAQ, but they are stored in the HDF5 file with
+#  the run (like every table outside [module]), so each file carries its analysis settings.
+
+
+# -----------------------------------------------------------------------------------------
+#  DAQ
+# -----------------------------------------------------------------------------------------
+
+[module.daq]
+    lib = "./lib/libsaberdaq.so"
+    fcn = "SaberDAQ"
+    enable = true
+    next_module = "recorder"
+
+    [module.daq.connection0]
+        type = "vme_usb"   # "vme_optical_link" or "vme_usb" (A4818: link_number = PID)
+        link_number = 59704
+        board_number = 0
+
+    [module.daq.board0]
+        enable = true
+        connect_via = "connection0"
+        link_number = 0
+        board_number = 0
+        address = 0x32100000
+
+        # trigger: external only
+        external_trigger_enable = true      # laser sync -> TRG IN
+        software_trigger_enable = false
+        fp_external_trigger_out_enable = true   # copy the trigger to TRG OUT, e.g. for a scope
+        fp_software_trigger_out_enable = false
+        trigger_over_threshold = false      # pulse polarity (negative PMT pulses); used by the
+                                            # viewers, no effect on the external trigger
+        trigger_overlap = false
+        coin_level = 0
+        coin_window = 0
+        logic_TTL = true                    # level of the sync signal: true TTL, false NIM
+        LVDS_IO_out = false
+        run_mode = "register_controlled"
+
+        # event window: the laser pulse arrives ~1 us after the start of the trace (sample ~250
+        # plus the cable/laser delay). The time after it is used to count single photoelectrons.
+        pre_trigger_window_us = 0.5
+        post_trigger_window_us = 1
+        custom_size_enable = true
+
+        # PMT that sees the laser light
+        [module.daq.board0.channel0]
+            enable = true
+            label = "PMT"
+            threshold = 3800                # not used for triggering; recorded for the viewers
+            time_cross_threshold = 1
+            DAC = 6550                      # baseline offset (same as Baseline.toml)
+            local_trigger_enable = false    # do not self-trigger on this channel
+            fp_local_trigger_out_enable = false
+
+        # noise monitor (unconnected input), to check for pickup correlated with the laser
+        [module.daq.board0.channel*]
+            enable = false
+            label = "NoiseMonitor"
+            threshold = 3800
+            time_cross_threshold = 1
+            DAC = 6450
+            local_trigger_enable = false
+            fp_local_trigger_out_enable = false
+
+    [module.daq.periodic_trigger]
+        enable = false
+
+
+[module.recorder]
+    lib = "./lib/libsaberdaq.so"
+    fcn = "SaberHDF5Recorder"
+    enable = true
+    next_module = "graphics"
+
+
+[module.graphics]
+    lib = "./lib/libsaberdaq.so"
+    fcn = "SaberGraphics"
+    enable = true
+    next_module = "daq"
+    port = 6510                     # live stream for saberdaq-monitor.py / saberdaq-viewer.py --live
+    bind = "127.0.0.1"              # "0.0.0.0" to allow viewers on other computers
+    update_interval = 0.2           # seconds between events sent to the viewers

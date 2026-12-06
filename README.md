@@ -48,24 +48,34 @@ cmake -S h5manager -B h5manager/build && cmake --build h5manager/build
 
 # Configuration
 
-The configuration files in `cfg/` use the TOML format of polaris. Modules are tables under
-`[module]`; board and channel settings are sub-tables:
+The configuration files in `cfg/` use the TOML format of polaris. To make a new one, start
+from **`cfg/v1720.toml`**: a template that lists every parameter saberdaq reads (VME
+connections, V1720 boards and channels, V1495 logic trigger, periodic trigger, recorder, live
+stream) with comments explaining each of them:
+
+```
+cp cfg/v1720.toml cfg/my_setup.toml      # then edit addresses, channels, thresholds, ...
+polaris --cfg cfg/my_setup.toml --output run.hdf5 -t 600
+```
+
+Modules are tables under `[module]`; board and channel settings are sub-tables. Indentation
+has no meaning in TOML; the files are indented to show the hierarchy:
 
 ```
 [module.daq]
-lib = "./lib/libsaberdaq.so"
-fcn = "SaberDAQ"
-enable = true
-next_module = "recorder"
+    lib = "./lib/libsaberdaq.so"
+    fcn = "SaberDAQ"
+    enable = true
+    next_module = "recorder"
 
-[module.daq.board0]
-address = 0xEE000000
-pre_trigger_window_us = 1
-...
+    [module.daq.board0]
+        address = 0xEE000000
+        pre_trigger_window_us = 1
+        ...
 
-[module.daq.board0.channel0]
-label = "NaI-anode"
-threshold = 3950
+        [module.daq.board0.channel0]
+            label = "NaI-anode"
+            threshold = 3950
 ```
 
 Defaults that apply to every board or channel go in tables named `"board*"` and `"channel*"`

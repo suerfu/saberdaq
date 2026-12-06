@@ -1,95 +1,111 @@
-# Converted from NaI.cfg by cfg2toml.py
 
 [module.graphics]
-lib = "./lib/libsaberdaq.so"
-fcn = "SaberGraphics"
-enable = true
-next_module = "daq"
-port = 6510                   # live stream for saberdaq-monitor.py / saberdaq-viewer.py --live
-bind = "127.0.0.1"            # "0.0.0.0" to allow viewers on other computers
-update_interval = 0.2         # seconds between events sent to the viewers
+    lib = "./lib/libsaberdaq.so"
+    fcn = "SaberGraphics"
+    enable = true
+    next_module = "daq"
+    port = 6510                   # live stream for saberdaq-monitor.py / saberdaq-viewer.py --live
+    bind = "127.0.0.1"            # "0.0.0.0" to allow viewers on other computers
+    update_interval = 0.2         # seconds between events sent to the viewers
 
 [module.recorder]
-lib = "./lib/libsaberdaq.so"
-fcn = "SaberHDF5Recorder"
-enable = true
-next_module = "graphics"
+    lib = "./lib/libsaberdaq.so"
+    fcn = "SaberHDF5Recorder"
+    enable = true
+    next_module = "graphics"
 
 [module.daq]
-lib = "./lib/libsaberdaq.so"
-fcn = "SaberDAQ"
-enable = true
-next_module = "recorder"
+    lib = "./lib/libsaberdaq.so"
+    fcn = "SaberDAQ"
+    enable = true
+    next_module = "recorder"
 
-[module.daq.connection0]
-type = "vme_optical_link"   # vme_optical_link or vme_usb
-link_number = 0
-board_number = 0
+    [module.daq.connection0]
+        type = "vme_usb"
+        link_number = 59704
+        board_number = 0
 
-[module.daq.board0]
-enable = true
-connect_via = "connection0"
-link_number = 0
-board_number = 0
-address = 0x32100000
-trigger_over_threshold = false
-trigger_overlap = false
-coin_level = 0
-coin_window = 0
-run_mode = "register_controlled"
-software_trigger_enable = false
-external_trigger_enable = false
-fp_software_trigger_out_enable = false
-fp_external_trigger_out_enable = false
-logic_TTL = true
-LVDS_IO_out = false
-custom_size_enable = true
-pre_trigger_window_us = 1   # minimum 0.016, previously 1
-post_trigger_window_us = 9   # minimum is about 0.3, previously 6
+    [module.daq.board0]
+        enable = true
+        connect_via = "connection0"
+        link_number = 0
+        board_number = 0
+        address = 0x32100000
+        trigger_over_threshold = false
+        trigger_overlap = false
+        coin_level = 0
+        coin_window = 0
+        run_mode = "register_controlled"
+        software_trigger_enable = false
+        external_trigger_enable = false
+        fp_software_trigger_out_enable = false
+        fp_external_trigger_out_enable = false
+        logic_TTL = true
+        LVDS_IO_out = false
+        custom_size_enable = true
+        pre_trigger_window_us = 1   # minimum 0.016, previously 1
+        post_trigger_window_us = 10   # minimum is about 0.3, previously 6
 
-[module.daq.board0.channel0]
-enable = false
-threshold = 4000
-time_cross_threshold = 1
-DAC = 7750
-local_trigger_enable = false
-fp_local_trigger_out_enable = false
-label = "FunctionGeneratorTrigger"
+        [module.daq.board0.channel0]
+            enable = true
+            threshold = 3985
+            time_cross_threshold = 0
+            DAC = 7050
+            local_trigger_enable = true
+            fp_local_trigger_out_enable = false
+            label = "PMT0-NaI"
 
-[module.daq.board0.channel1]
-enable = true
-threshold = 4020   # 3840
-time_cross_threshold = 1
-DAC = 6250   # with 7750, baseline is close to 3980
-local_trigger_enable = true
-fp_local_trigger_out_enable = false
-label = "NaIPMTAnode"
+        [module.daq.board0.channel*]
+            enable = false
+            threshold = 3923
+            time_cross_threshold = 0
+            DAC = 55750   # with 7750, baseline is close to 3980
+            local_trigger_enable = true
+            fp_local_trigger_out_enable = false
+            label = "trigger"
 
-[module.daq.board0.channel2]
-enable = false
-threshold = 1024
-time_cross_threshold = 0x76
-DAC = 0x765
-local_trigger_enable = false
-fp_local_trigger_out_enable = false
+    [module.daq.periodic_trigger]
+        enable = false
+        source = "software"   # fpga or software
+        period = 15   # rate in ms
 
-[module.daq.logic_trigger]
-enable = false
-connect_via = "daisy_chain"   # connection0,
-address = 0x10000000
-trigger_mode = "pc"   # crystal, pc, veto, calibration
-enable_crystal_retrigger = false
-enable_pc_retrigger = true
-veto_mask = 0x3
-majority_level = 2
-signal_delay = 1
-trigger_time = 2
-crystal_gate_length = 0x1
-pc_gate_length = 0x6
-dead_time = 0xff
-veto_time = 0xff
+# Record other relevant information below.
+[setup]
+    location = "KEK QUP Building"
 
-[module.daq.periodic_trigger]
-enable = true
-source = "software"   # fpga or software
-rate = 1   # rate in kHz
+    [setup.vme]
+        model = "CAEN_VME8004B"
+        location = "rack"
+
+    [setup.hv]
+        model = "NIM-RPH-042"
+        location = "rack"
+        extension = "no"
+        voltage = -800
+        status = "on"
+
+    [setup.preamp]
+        model = ["custom", "AD8011", "ver1.0"]
+        gain = 20
+        shield = "none"
+        supply = ["+/-5V", "Kikusui-PMM18-2.5DU"]
+        status = ["on", "connected"]
+
+    [setup.base]
+        model = ["custom", "ver1.0"]
+        polarity = "-"
+        shield = "none"
+        status = "attached"
+
+    [setup.adc0]
+        slot = 3
+
+        [setup.adc0.ch0]
+            hv = -800
+            gain = 1
+            input = "NaI-Anode"
+
+        [setup.adc0.ch1]
+            hv = 0
+            gain = 0
+            input = "open"
