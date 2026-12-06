@@ -174,5 +174,35 @@ class TestH5(unittest.TestCase):
             h.close()
 
 
+class TestFFT(unittest.TestCase):
+
+    def test_noise_level_and_peak(self):
+        try:
+            import h5py
+        except ImportError:
+            self.skipTest("h5py not installed")
+        import subprocess
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "saberdaq-fft.py")
+        rng = np.random.default_rng(3)
+        t = np.arange(4096) * 4e-9
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "n.hdf5")
+            with h5py.File(path, "w") as f:
+                g = f.create_group("adc_0")
+                g.attrs["channel_index"] = np.array([0, 1], dtype=np.int32)
+                g.attrs["board_sampling_rate"] = 250e6
+                for k in range(20):
+                    sine = 2000 + 20 * np.sin(2 * np.pi * 5e6 * t + k)
+                    noise = 2000 + 3.0 * rng.normal(size=t.size)
+                    g.create_dataset(f"event_{k}", data=np.round([sine, noise]).astype(np.uint16))
+            out = subprocess.run([sys.executable, script, path], capture_output=True, text=True, check=True).stdout
+            a = np.loadtxt(out.splitlines())
+            f, sine, noise = a[:, 0], a[:, 1], a[:, 2]
+            self.assertAlmostEqual(f[np.argmax(sine)], 5e6, delta=f[1])
+            variance = 9 + 1 / 12                               # white noise + quantisation
+            self.assertAlmostEqual(np.median(noise[1:]), np.sqrt(variance / 125e6), delta=0.05 * np.sqrt(variance / 125e6))
+            self.assertAlmostEqual(np.sum(noise ** 2) * f[1], variance, delta=0.05 * variance)   # Parseval
+
+
 if __name__ == "__main__":
     unittest.main()
