@@ -1,14 +1,27 @@
 # Finds HDF5 with C++ support and defines the interface target saberdaq_hdf5.
 # Shared by the top-level CMakeLists.txt and a standalone build of h5manager/.
 #
-# By default the HDF Group build in /usr/local/HDF_Group/HDF5/<version> is used (C++ support
-# is not always enabled in distribution packages); set SABERDAQ_HDF5_ROOT to another prefix.
+# By default the newest HDF Group build in /usr/local/HDF_Group/HDF5/<version> is used (C++
+# support is not always enabled in distribution packages); set SABERDAQ_HDF5_ROOT to choose
+# another prefix.
 
 if(TARGET saberdaq_hdf5)
     return()
 endif()
 
-set(SABERDAQ_HDF5_ROOT "/usr/local/HDF_Group/HDF5/1.14.6" CACHE PATH "HDF5 installation prefix (built with C++ support)")
+set(_saberdaq_hdf5_default "")
+file(GLOB _saberdaq_hdf5_versions LIST_DIRECTORIES true "/usr/local/HDF_Group/HDF5/*")
+foreach(dir ${_saberdaq_hdf5_versions})
+    get_filename_component(ver ${dir} NAME)
+    if(IS_DIRECTORY ${dir} AND ver MATCHES "^[0-9]+(\\.[0-9]+)*$")
+        if(NOT _saberdaq_hdf5_default OR ver VERSION_GREATER _saberdaq_hdf5_version)
+            set(_saberdaq_hdf5_default ${dir})
+            set(_saberdaq_hdf5_version ${ver})
+        endif()
+    endif()
+endforeach()
+
+set(SABERDAQ_HDF5_ROOT "${_saberdaq_hdf5_default}" CACHE PATH "HDF5 installation prefix (built with C++ support)")
 
 find_path(HDF5_CXX_INCLUDE_DIR H5Cpp.h HINTS ${SABERDAQ_HDF5_ROOT}/include NO_DEFAULT_PATH)
 find_path(HDF5_CXX_INCLUDE_DIR H5Cpp.h PATH_SUFFIXES hdf5/serial)

@@ -18,6 +18,29 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 
+#------- dependencies -------------------------------------------------------------
+
+# polaris >= 1.1.3 (TOML configuration). Point CMAKE_PREFIX_PATH at its install prefix
+# if it is not installed in a standard location.
+find_package(polaris 1.1.3 CONFIG)
+if(NOT polaris_FOUND)
+    message(FATAL_ERROR
+        "polaris 1.1.3 or newer (with TOML configuration support) was not found.\n"
+        "Install it from https://github.com/suerfu/polaris (cmake --install), or pass "
+        "-DCMAKE_PREFIX_PATH=<polaris install prefix>.")
+endif()
+
+# CAEN VME library
+find_path(CAENVME_INCLUDE_DIR CAENVMElib.h)
+find_library(CAENVME_LIBRARY CAENVME)
+if(NOT CAENVME_INCLUDE_DIR OR NOT CAENVME_LIBRARY)
+    message(FATAL_ERROR "CAENVMElib not found (CAENVMElib.h / libCAENVME.so)")
+endif()
+
+# HDF5 with C++ support (SABERDAQ_HDF5_ROOT), as target saberdaq_hdf5
+include(${PROJECT_SOURCE_DIR}/cmake/saberdaq_hdf5.cmake)
+
+
 #------- library ------------------------------------------------------------------
 # Real-time graphics and the event viewer are Python programs (see python/); the
 # SaberGraphics module only streams events to them, so ROOT is no longer needed.

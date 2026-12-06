@@ -92,6 +92,18 @@ void SaberGraphics::Configure(){
 
     std::string path = "/module/"+GetModuleName()+"/";
 
+    port = cparser->GetInt( path+"port", port );
+    bind_addr = cparser->GetString( path+"bind", bind_addr );
+    if( cparser->Find( path+"update_interval" ) )
+        update_interval = cparser->GetDouble( path+"update_interval", update_interval );
+    else
+        update_interval = cparser->GetDouble( path+"refresh_rate", update_interval );
+    if( update_interval<0 )
+        update_interval = 0;
+
+    next_addr = -1;
+    GetNextModuleID();
+
     // A streaming problem must not stop data taking: report it and only pass data through.
     if( !OpenServer() )
         Print( "Live event streaming is disabled.\n", ERR );
@@ -100,18 +112,6 @@ void SaberGraphics::Configure(){
     void* rdo = 0;
     while( rdo==0 && GetState()==CONFIG )
         rdo = PullFromBuffer();
-    }
-
-    Print( "SaberGraphics configured\n", DETAIL);
-
-    /*
-    analysis_enable =  cparser->GetBool("/module/graphics/analysis/enable", false);
-    if( analysis_enable ){
-        roi_finder.SetParamFromConfig( *cparser, "/module/graphics/analysis/roi/");
-        spe_finder.SetParamFromConfig( *cparser, "/module/graphics/analysis/spe/");
-    }
-    */
-
     if( rdo!=0 )
         PushToBuffer( GetNextModuleID(), rdo );
 
