@@ -69,7 +69,7 @@
             fp_local_trigger_out_enable = false
 
         # noise monitor (unconnected input), to check for pickup correlated with the laser
-        [module.daq.board0.channel*]
+        [module.daq.board0."channel*"]
             enable = false
             label = "NoiseMonitor"
             threshold = 3800

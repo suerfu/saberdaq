@@ -55,7 +55,7 @@
             fp_local_trigger_out_enable = false
             label = "PMT0-NaI"
 
-        [module.daq.board0.channel*]
+        [module.daq.board0."channel*"]
             enable = false
             threshold = 3923
             time_cross_threshold = 0
