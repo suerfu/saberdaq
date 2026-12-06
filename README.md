@@ -44,7 +44,7 @@ cmake -S h5manager -B h5manager/build && cmake --build h5manager/build
 ```
 
 `sudo cmake --install build` additionally installs the library and headers, and puts
-`saberdaq-monitor.py` and `saberdaq-viewer.py` in the system `bin` directory.
+`saberdaq-monitor.py`, `saberdaq-viewer.py` and `saberdaq-fft.py` in the system `bin` directory.
 
 # Configuration
 
@@ -172,6 +172,28 @@ print(p.amplitude, p.integral, p.rise_time)
 ```
 
 Tests: `python3 python/test_saberview.py`.
+
+## Frequency spectrum (FFT)
+
+`saberdaq-fft.py` computes the noise spectrum of each channel: the FFT of every event (Hann
+window, mean subtracted), averaged over the events. The result is the one-sided amplitude
+spectral density in ADC counts/√Hz (`--psd`: power in ADC²/Hz), normalised so that the
+integral of the PSD equals the variance of the waveform. Use runs without pulses, e.g.
+`cfg/Baseline.toml` with the periodic trigger, for a pure noise spectrum.
+
+```
+python3 python/saberdaq-fft.py run001.hdf5 > spectrum.txt          # table on stdout
+python3 python/saberdaq-fft.py run001.hdf5 --plot                  # plot on screen
+python3 python/saberdaq-fft.py a.hdf5 b.hdf5 --plot -c 0:0         # compare runs on one canvas
+python3 python/saberdaq-fft.py run001.hdf5 -c NaI-anode -n 500 --plot --logx
+python3 python/saberdaq-fft.py run001.hdf5 --segment 4096 --plot   # Welch: average 4096-sample segments
+python3 python/saberdaq-fft.py a.hdf5 b.hdf5 --save fft.png        # image file, no window
+```
+
+The table has the frequency in Hz in the first column and one column per file and channel;
+the header lines (starting with `#`) say which column is which. Channels are selected with
+`-c` as `board:channel`, a channel number of board 0, or a label, and `-c` can be repeated.
+`--segment N` trades frequency resolution for less noise in long traces.
 
 ## Simulation without hardware
 

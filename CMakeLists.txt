@@ -89,6 +89,7 @@ install(DIRECTORY include/ h5manager/include/ DESTINATION ${CMAKE_INSTALL_INCLUD
 install(PROGRAMS
     python/saberdaq-monitor.py
     python/saberdaq-viewer.py
+    python/saberdaq-fft.py
     DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(DIRECTORY python/saberview DESTINATION ${CMAKE_INSTALL_BINDIR}
     PATTERN "__pycache__" EXCLUDE)
