@@ -1,74 +1,104 @@
-
 #include "SaberGraphics.h"
 
-#include "SaberRawWaveform.h"
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include <cerrno>
+#include <cstring>
+#include <sstream>
 
 
 extern "C" SaberGraphics* create_SaberGraphics( plrsController* c ){ return new SaberGraphics(c);}
-    //!< create method to return the DAQ object.
-
 
 extern "C" void destroy_SaberGraphics( SaberGraphics* p ){ delete p;}
-    //!< destroy method.
 
 
-int SaberGraphics::GetNextModuleID(){
+namespace {
 
-    if( next_addr<0 ){
-
-	    string next_module = GetConfigParser()->GetString("/module/"+GetModuleName()+"/next_module", "");
-	        // if not found, returns default value of ""
-	    if( next_module!="" ){
-	        next_addr = ctrl->GetIDByName( next_module );   // nonnegative if valid
-	    }
-	    if( next_module=="" || next_addr<0 ){
-	        Print("Next module not specified. Setting up loop-back.\n", INFO);
-	        next_addr = ctrl->GetIDByName( this->GetModuleName() );
+// Escapes a string for use inside a JSON string literal.
+std::string JsonString( const std::string& s ){
+    std::ostringstream os;
+    os << '"';
+    for( unsigned char c : s ){
+        switch( c ){
+            case '"'  : os << "\\\""; break;
+            case '\\' : os << "\\\\"; break;
+            case '\n' : os << "\\n"; break;
+            case '\t' : os << "\\t"; break;
+            default :
+                if( c<0x20 ){
+                    char buf[8];
+                    snprintf( buf, sizeof( buf ), "\\u%04x", c );
+                    os << buf;
+                }
+                else
+                    os << c;
         }
     }
-
-    return next_addr;
+    os << '"';
+    return os.str();
 }
 
 
+void AppendU32( std::string& s, uint32_t v ){
+    for( int i=0; i<4; i++ )
+        s += static_cast<char>( (v>>(8*i)) & 0xff );
+}
+
+}
+
+
+
 SaberGraphics::SaberGraphics( plrsController* c ) : plrsStateMachine( c ){
-
-    channel = 0;
-    board = 0;
-    draw_flag = 0x1;
-    refresh_rate = 1;   // refresh interval in second
-
-    root_app = 0;
-
-    //analysis_enable = false;
-    //hist_initialized = false;
-
     next_addr = -1;
+    listen_fd = -1;
+    port = 6510;
+    bind_addr = "127.0.0.1";
+    update_interval = 0.2;
+    paused = false;
+    nb_published = 0;
 }
 
 
 
 SaberGraphics::~SaberGraphics(){
-    Print( "SaberGraphics deleted\n", DETAIL);
-    if( canvas!=0 ){
-        delete canvas;
-        canvas = 0;
+    CloseServer();
+}
+
+
+
+int SaberGraphics::GetNextModuleID(){
+    if( next_addr<0 ){
+        std::string path = "/module/"+GetModuleName()+"/";
+        std::string next_module = cparser->GetString( path+"next_module", "" );
+        if( next_module=="" )
+            next_module = cparser->GetString( path+"next", "" );
+        if( next_module!="" )
+            next_addr = ctrl->GetIDByName( next_module );
+        if( next_module=="" || next_addr<0 ){
+            Print( "Next module not specified. Setting up loop-back.\n", INFO );
+            next_addr = ctrl->GetIDByName( GetModuleName() );
+        }
     }
+    return next_addr;
 }
 
 
 
 void SaberGraphics::Configure(){
 
-    if( cparser->GetBool("/module/graphics/enable", false) ){
-        root_app = new TApplication( "app", 0, 0);
-        refresh_rate = cparser->GetInt( "/module/graphics/refresh_rate", refresh_rate);
-    }
+    std::string path = "/module/"+GetModuleName()+"/";
 
-    canvas = new TCanvas();
+    // A streaming problem must not stop data taking: report it and only pass data through.
+    if( !OpenServer() )
+        Print( "Live event streaming is disabled.\n", ERR );
 
+    // The DAQ module sends one template event (header) during configuration; pass it on.
     void* rdo = 0;
-    while( rdo==0 && GetState()==CONFIG ){
+    while( rdo==0 && GetState()==CONFIG )
         rdo = PullFromBuffer();
     }
 
@@ -82,314 +112,272 @@ void SaberGraphics::Configure(){
     }
     */
 
+    if( rdo!=0 )
+        PushToBuffer( GetNextModuleID(), rdo );
 
+    Print( "SaberGraphics configured\n", DETAIL );
 }
 
 
 
-void SaberGraphics::UnConfigure(){
+void SaberGraphics::Deconfigure(){
 
-    Print( "SaberGraphics unconfigured\n", INFO);
-
-    if( canvas!=0 ){
-        delete canvas;
-        canvas = 0;
-    }
-    /*
-    for( unsigned int i=0; i<hist_roi.size(); i++){
-        for( unsigned int j=0; j<hist_roi[i].size(); j++){
-            delete hist_roi[i][j];
-            hist_roi[i][j] = 0;
+    // Pass on everything still queued (e.g. the closing header), then stop streaming.
+    for( int idle=0; idle<100; ){
+        void* rdo = PullFromBuffer();
+        if( rdo!=0 ){
+            PushToBuffer( GetNextModuleID(), rdo );
+            idle = 0;
+        }
+        else{
+            ++idle;
+            usleep( 1000 );
         }
     }
 
-    for( unsigned int i=0; i<hist_spe.size(); i++){
-        for( unsigned int j=0; j<hist_spe[i].size(); j++){
-            delete hist_spe[i][j];
-            hist_spe[i][j] = 0;
-        }
-    }
-    */
+    CloseServer();
+    std::ostringstream ss;
+    ss << "SaberGraphics deconfigured, " << nb_published << " events streamed\n";
+    Print( ss.str(), DETAIL );
 }
-
-
-
-void SaberGraphics::CleanUp(){
-    Print( "SaberGraphics cleaning up\n", INFO);
-}
-
-
-
-void SaberGraphics::Clear(){}
 
 
 
 void SaberGraphics::Run(){
 
-    TMultiGraph* mgph = 0;
-    void* rdo = 0;
-    now = last_update = 0;
+    AcceptClients();
 
-    while( GetState()==RUN && GetStatus()!=ERROR ){
+    void* rdo = PullFromBuffer();
 
-        gSystem->ProcessEvents();
-            // process to allow user interaction even if graphics is stopped.
-
-        // check a few situations:
-        // empty pointer, continue in the loop
-        //
-        rdo = PullFromBuffer();
-        if( rdo==0 )
-            continue;
-
-        // if not empty, then check if it is a header.
-        //
-        SaberDAQData*  data = reinterpret_cast<SaberDAQData*>( rdo );
-
-        if( data->size()==0 ){
-            Print("Warning - empty data received.\n", INFO );
-        }
-        // valid data received, beginning plotting
-        else{
-
-            now = ctrl->GetTimeStamp();
-
-            /*
-            if( analysis_enable )
-                AnalyzeWaveform( data );
-            */
-
-            if( draw_flag && (now-last_update >= refresh_rate) ){
-                
-                Print( "Refreshing\n", DEBUG);
-
-                last_update = now;
-
-                if( mgph!=0 ){
-                    delete mgph;
-                    mgph = 0;
-                }
-                if( canvas ){
-                    canvas->Clear();
-                }
-
-                board %= data->size();
-                unsigned int nchannel_enabled = (*data)[board].GetNChannelEnabled();
-                
-                if( nchannel_enabled==0 ){
-                    Print("No channel is enabled.\n", ERR);
-                }
-
-                // increment channel to the next available one
-                //while( ( (0x1<<channel%8)&(*data)[board].GetChannelMask()) == 0 ){
-                //    channel = (channel+1)%8;
-                //}
-                channel = channel % 8;
-
-                // ================================================================
-                //                    Draw Waveform
-                // ================================================================
-
-                /*
-                if( analysis_enable ){
-                    canvas->Divide(2,2);
-                    canvas->cd(1);
-                }
-                */
-                    
-                // Fix multigraph title.
-                //
-                mgph = new TMultiGraph();
-                stringstream ss;
-                ss << "Waveform : Board " << board << " Channel " << channel << endl;
-                mgph->SetTitle( ss.str().c_str() );
-
-                Print( ss.str(), DEBUG );
-
-                int spc = (*data)[board].samp_per_chan();
-                    // number of samples per channel
-
-                TGraph* gph = new TGraph( spc );
-                mgph->Add( gph );
-
-                // count number of channels enabled before the current channel of interest
-                //
-                int nc = 0;
-                for( int i=0; i<channel; i++){
-                    if( ( (0x1<<i)&(*data)[board].GetChannelMask() ) !=0 ){
-                        nc++;
-                    }
-                }
-                
-
-                // iterate over he graph object to set the X and Y values
-                //
-                for( int i=0; i<spc; i++){
-                    gph->GetX()[i] = i*0.004;
-                    gph->GetY()[i] = (*data)[board][spc*nc+i];
-                    // cout << i*0.004 << '\t' << (*data)[board][spc*nc+i] << endl;
-                }
-
-                mgph->Draw( "AL" );
-
-                // ================================================================
-                //                    Draw Main Histogram
-                // ================================================================
-
-                /*
-                if( analysis_enable ){
-                    canvas->cd(2);
-                    hist_height[board][channel]->Draw();
-                    canvas->cd(3);
-                    hist_roi[board][channel]->Draw();
-                    canvas->cd(4);
-                    hist_spe[board][channel]->Draw();
-                }
-                */
-
-                canvas->Modified();
-                canvas->Update();
-                gSystem->ProcessEvents();
-            }
-        }
-
-        PushToBuffer( GetNextModuleID(), rdo);
-        rdo = 0;
-        CommandHandler();
-        sched_yield();
+    if( rdo!=0 ){
+        SaberDAQData* data = reinterpret_cast<SaberDAQData*>( rdo );
+        if( !data->IsHeader() )
+            Publish( data );    // copies what it needs before the buffer is passed on
+        PushToBuffer( GetNextModuleID(), rdo );
     }
 
-    if( mgph!=0 ){
-        delete mgph;
-    }
+    FlushClients();
+
+    if( rdo==0 )
+        usleep( 200 );
 }
 
 
-// Use command to change between different boards/channels.
-// b for incrementing board number; B for decrementing
-// c for incrementing channel number; C for decrementing
-//
+
 void SaberGraphics::CommandHandler(){
 
     plrsCommand cmd = PullCommand();
 
-    string s = cmd.cmd;
-
-    if( s=="pause" ){
-        draw_flag = 0;
+    if( cmd.cmd=="pause" ){
+        paused = true;
+        Print( "Live streaming paused\n", INFO );
     }
-    else if( s=="go"){
-        draw_flag = 1;
+    else if( cmd.cmd=="go" ){
+        paused = false;
+        Print( "Live streaming resumed\n", INFO );
     }
-    else if( s=="b" ){
-        board++;
-        Print( "Incrementing board ID...\n", DEBUG);
-    }
-    else if( s=="B"){
-        board--;
-        Print( "Decrementing board ID...\n", DEBUG);
-    }
-    else if( s=="c" ){
-        channel++;
-        Print( "Incrementing channel ID...\n", DEBUG);
-    }
-    else if( s=="C" ){
-        channel--;
-        Print( "Decrementing channel ID...\n", DEBUG);
-    }
-
-    return;
 }
 
 
-/*
 
-void SaberGraphics::AnalyzeWaveform( SaberDAQData* data ){
+bool SaberGraphics::OpenServer(){
 
-    // if first call, allocate histogram memory for all boards and channels
-    if( hist_initialized==false ){
-        // iterate over all boards
-        for( int i=0; i<data->size(); i++ ){
+    CloseServer();
 
-            vector< TH1F* > vec_height;
-            vector< TH1F* > vec_roi;
-            vector< TH1F* > vec_spe;
-
-            for( int j=0; j<8; j++ ){
-
-                stringstream name_height, title_height;
-                name_height << "roi_height_bd"<<i<<"_ch"<<j;
-                title_height << "Pulse Height - Board "<<i<<" Channel "<<j;
-
-                vec_roi.push_back(  new TH1F( name_height.str().c_str(), title_height.str().c_str(), 4096, 0, 4096 ) );
-
-                stringstream name_roi, title_roi;
-                name_roi << "roi_bd"<<i<<"_ch"<<j;
-                title_roi << "Spectrum - Board "<<i<<" Channel "<<j;
-
-                vector< int > range = cparser->GetIntArray("/module/graphics/analysis/roi/hist_range");
-                if( range.size()<3 )
-                    vec_roi.push_back(  new TH1F( name_roi.str().c_str(), title_roi.str().c_str(), 10000, 0, -1000000 ) );
-                else{
-                    vec_roi.push_back(  new TH1F( name_roi.str().c_str(), title_roi.str().c_str(), range[0], range[1], range[2]) );
-                }
-
-                stringstream name_spe, title_spe;
-                name_spe << "spe_bd"<<i<<"_ch"<<j;
-                title_spe << "Single Photoelectron Spectrum - Board "<<i<<" Channel "<<j;
-                range = cparser->GetIntArray("/module/graphics/analysis/spe/hist_range");
-                if( range.size()<3 )
-                    vec_spe.push_back(  new TH1F( name_spe.str().c_str(), title_spe.str().c_str(), 100, 0, -100) );
-                else{
-                    vec_spe.push_back(  new TH1F( name_spe.str().c_str(), title_spe.str().c_str(), range[0], range[1], range[2]) );
-                }
-            }
-
-            hist_height.push_back( vec_height);
-            hist_roi.push_back( vec_roi);
-            hist_spe.push_back( vec_spe);
-
-        }
-        hist_initialized = true;
+    listen_fd = socket( AF_INET, SOCK_STREAM, 0 );
+    if( listen_fd<0 ){
+        Print( "Cannot create socket: "+std::string( strerror( errno ) )+"\n", ERR );
+        return false;
     }
 
-    // iterate over board
+    int yes = 1;
+    setsockopt( listen_fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof( yes ) );
 
-    for( int bd=0; bd<data->size(); bd++){
+    sockaddr_in addr;
+    memset( &addr, 0, sizeof( addr ) );
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons( port );
+    if( inet_pton( AF_INET, bind_addr.c_str(), &addr.sin_addr )!=1 ){
+        Print( "Invalid bind address "+bind_addr+" (use a numeric IPv4 address)\n", ERR );
+        CloseServer();
+        return false;
+    }
 
-        wfm.SetBoardID( bd );
+    if( bind( listen_fd, reinterpret_cast<sockaddr*>( &addr ), sizeof( addr ) )<0
+        || listen( listen_fd, 8 )<0 ){
+        std::ostringstream ss;
+        ss << "Cannot listen on " << bind_addr << ":" << port << ": " << strerror( errno ) << "\n";
+        Print( ss.str(), ERR );
+        CloseServer();
+        return false;
+    }
 
-        int sp_per_chan = (*data)[bd].samp_per_chan();
-        wfm.reserve( sp_per_chan );
+    fcntl( listen_fd, F_SETFL, fcntl( listen_fd, F_GETFL, 0 ) | O_NONBLOCK );
 
-        for( int ch=0; ch<8; ch++){
+    std::ostringstream ss;
+    ss << "Streaming events on " << bind_addr << ":" << port << " (python/saberdaq-monitor.py)\n";
+    Print( ss.str(), INFO );
+    return true;
+}
 
-            if( ( (0x1<<ch)&(*data)[bd].GetChannelMask() ) ==0 )
+
+
+void SaberGraphics::CloseServer(){
+    for( Client& c : clients )
+        close( c.fd );
+    clients.clear();
+    if( listen_fd>=0 )
+        close( listen_fd );
+    listen_fd = -1;
+}
+
+
+
+void SaberGraphics::AcceptClients(){
+    if( listen_fd<0 )
+        return;
+    int fd;
+    while( (fd = accept( listen_fd, 0, 0 ))>=0 ){
+        fcntl( fd, F_SETFL, fcntl( fd, F_GETFL, 0 ) | O_NONBLOCK );
+        Client c;
+        c.fd = fd;
+        c.sent = 0;
+        clients.push_back( c );
+        Print( "Live viewer connected\n", INFO );
+    }
+}
+
+
+
+void SaberGraphics::FlushClients(){
+    for( size_t i=0; i<clients.size(); ){
+        Client& c = clients[i];
+        bool broken = false;
+        while( c.sent<c.out.size() ){
+            ssize_t n = send( c.fd, c.out.data()+c.sent, c.out.size()-c.sent, MSG_NOSIGNAL );
+            if( n>0 )
+                c.sent += n;
+            else{
+                if( n<0 && ( errno==EAGAIN || errno==EWOULDBLOCK || errno==EINTR ) )
+                    break;      // try again on the next call
+                broken = true;
+                break;
+            }
+        }
+        if( c.sent>=c.out.size() ){
+            c.out.clear();
+            c.sent = 0;
+        }
+        if( broken ){
+            close( c.fd );
+            clients.erase( clients.begin()+i );
+            Print( "Live viewer disconnected\n", INFO );
+        }
+        else
+            ++i;
+    }
+}
+
+
+
+void SaberGraphics::Publish( SaberDAQData* data ){
+
+    if( paused || clients.empty() || data->size()==0 )
+        return;
+
+    std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+    if( nb_published>0 && std::chrono::duration<double>( now-last_publish ).count()<update_interval )
+        return;
+
+    // Only clients that have received the previous event get a new one; slow clients skip events.
+    bool any_idle = false;
+    for( const Client& c : clients )
+        any_idle = any_idle || c.out.empty();
+    if( !any_idle )
+        return;
+
+    std::string msg = Encode( data );
+    if( msg.empty() )
+        return;
+
+    for( Client& c : clients ){
+        if( c.out.empty() ){
+            c.out = msg;
+            c.sent = 0;
+        }
+    }
+    last_publish = now;
+    ++nb_published;
+}
+
+
+
+std::string SaberGraphics::Encode( SaberDAQData* data ){
+
+    std::vector<CAENV1720Parameter> adc = data->GetADCParameters();
+
+    std::ostringstream hdr;
+    std::string payload;
+
+    hdr << "{\"version\":1"
+        << ",\"event_index\":" << data->GetEventIndex()
+        << ",\"timestamp\":" << data->GetTimeStamp()
+        << ",\"sampling_period_ns\":4.0"
+        << ",\"boards\":[";
+
+    for( unsigned int b=0; b<data->size(); b++ ){
+
+        SaberBoardRawData& raw = (*data)[b];
+        unsigned int nch = raw.GetNChannelEnabled();
+        unsigned int mask = raw.GetChannelMask();
+        unsigned int nsamp = nch>0 ? raw.samp_per_chan() : 0;
+
+        if( b>0 )
+            hdr << ",";
+        hdr << "{\"index\":" << b
+            << ",\"board_id\":" << raw.GetBoardID()
+            << ",\"counter\":" << raw.GetEventID()
+            << ",\"trigger_time_tag\":" << raw.GetTimeTag()
+            << ",\"channel_mask\":" << mask
+            << ",\"samples\":" << nsamp;
+
+        if( b<adc.size() ){
+            hdr << ",\"pre_trigger_samples\":" << adc[b].pre_trig_sample
+                << ",\"trigger_over_threshold\":" << ( adc[b].trig_over_threshold ? "true" : "false" );
+        }
+
+        std::ostringstream channels, labels, thresholds;
+        bool first = true;
+        for( unsigned int ch=0; ch<8; ch++ ){
+            if( ( mask & (0x1u<<ch) )==0 )
                 continue;
-
-            wfm.SetChannelID( ch );
-            wfm.clear();
-            for( int sp=0; sp<sp_per_chan; sp++){
-                wfm.push_back( (*data)[bd][ ch*sp_per_chan+sp ] );
-            }
-
-            bsln = baseline_finder.GetBaseline( wfm );
-
-            vector<PulseInfo> roi_pulse = roi_finder.FindPulse( wfm, bsln );
-            for( unsigned int i=0; i<roi_pulse.size(); i++){
-                hist_roi[bd][ch]->Fill( -wfm.Integral( roi_pulse[i].begin, roi_pulse[i].end) );
-                hist_height[bd][ch]->Fill( -wfm.Height( roi_pulse[i].begin, roi_pulse[i].end) );
-            }
-
-
-            vector<PulseInfo> spe_pulse = spe_finder.FindPulse( wfm, bsln );
-            for( unsigned int i=0; i<spe_pulse.size(); i++){
-                hist_spe[bd][ch]->Fill( -wfm.Integral( spe_pulse[i].begin, spe_pulse[i].end) );
-            }
-
+            if( !first ){ channels << ","; labels << ","; thresholds << ","; }
+            first = false;
+            channels << ch;
+            labels << JsonString( b<adc.size() ? adc[b].channel_param[ch].label : "" );
+            thresholds << ( b<adc.size() ? adc[b].channel_param[ch].threshold : 0 );
         }
-    }
-                
-}
+        hdr << ",\"channels\":[" << channels.str() << "]"
+            << ",\"labels\":[" << labels.str() << "]"
+            << ",\"thresholds\":[" << thresholds.str() << "]}";
 
-*/
+        // Samples: the board buffer after its 4 header words holds two 12-bit samples per
+        // 32-bit word, channel after channel; read as little-endian uint16 this is the
+        // [channel][sample] matrix (the same bytes the HDF5 recorder writes).
+        size_t nbytes = size_t( nch ) * nsamp * sizeof( uint16_t );
+        size_t available = raw.size()*sizeof( uint16_t );
+        if( nbytes>available )
+            nbytes = available;
+        const char* src = reinterpret_cast<const char*>( raw.GetBufferAddr()+4 );
+        payload.append( src, nbytes );
+        payload.append( size_t( nch )*nsamp*sizeof( uint16_t )-nbytes, '\0' );
+    }
+    hdr << "]}";
+
+    std::string h = hdr.str();
+    std::string msg = "SBEV";
+    AppendU32( msg, static_cast<uint32_t>( h.size() ) );
+    msg += h;
+    msg += payload;
+    return msg;
+}

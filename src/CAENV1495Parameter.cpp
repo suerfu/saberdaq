@@ -2,6 +2,8 @@
 #include "CAENV1495Parameter.h"
 
 #include <cstring>
+#include <fstream>
+#include <sstream>
 
 using namespace std;
 

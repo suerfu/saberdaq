@@ -3,6 +3,7 @@
 #include "SaberDAQHeader.h"
 
 #include <unistd.h>
+#include <iomanip>
 
 extern "C" SaberHDF5Recorder* create_SaberHDF5Recorder( plrsController* c ){ return new SaberHDF5Recorder(c);}
 
@@ -284,8 +285,10 @@ void SaberHDF5Recorder::ConfigureOutput( SaberDAQData* data ){
 
     Print( "Custom setup information.\n", INFO );
     
+    // every parameter as directory -> (name -> values as strings)
+    map< string, map< string, vector<string> > > all_params = rawconfig->GetAllParameters();
     map< string, map< string, vector<string> > >::iterator itr;
-    for( itr=rawconfig->begin(); itr!=rawconfig->end(); ++itr){
+    for( itr=all_params.begin(); itr!=all_params.end(); ++itr){
         
         if ( itr->first.find("module") != std::string::npos ){
             continue;

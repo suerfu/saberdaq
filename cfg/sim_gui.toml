@@ -1,0 +1,59 @@
+# Simulated DAQ with live monitoring - no hardware needed.
+#
+#   polaris --cfg cfg/sim_gui.toml --output sim.hdf5 --time 60
+#   python/saberdaq-monitor.py --config cfg/sim_gui.toml      # live monitor
+#   python/saberdaq-viewer.py --live                          # live event viewer
+#   python/saberdaq-viewer.py sim.hdf5                         # browse the recorded file
+#
+# Data flow: daq (SaberSimDAQ) -> recorder (HDF5) -> graphics (stream to Python) -> daq
+
+[module.daq]
+lib = "./lib/libsaberdaq.so"
+fcn = "SaberSimDAQ"         # replace by SaberDAQ (and set up the connection) for real data
+enable = true
+next_module = "recorder"
+
+[module.daq.simulation]
+rate = 50                   # events per second
+baseline = 3980
+noise = 1.5
+decay_ns = 250              # NaI(Tl)
+peak_amplitude = 600
+peak_fraction = 0.3
+polarity = -1
+
+[module.daq.board0]
+enable = true
+custom_size_enable = true
+pre_trigger_window_us = 1
+post_trigger_window_us = 9
+trigger_over_threshold = false   # negative pulses
+
+[module.daq.board0.channel0]
+enable = true
+threshold = 3950
+label = "NaI-anode"
+
+[module.daq.board0.channel1]
+enable = true
+threshold = 4030
+label = "NoiseMonitor"
+
+[module.recorder]
+lib = "./lib/libsaberdaq.so"
+fcn = "SaberHDF5Recorder"
+enable = true
+next_module = "graphics"
+
+[module.graphics]
+lib = "./lib/libsaberdaq.so"
+fcn = "SaberGraphics"
+enable = true
+next_module = "daq"
+port = 6510
+bind = "127.0.0.1"          # "0.0.0.0" to allow viewers on other computers
+update_interval = 0.1       # seconds between events sent to the viewers
+
+# Sections outside [module] are stored in the HDF5 file as groups (see SaberHDF5Recorder).
+[setup]
+location = "simulation"
