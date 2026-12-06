@@ -22,8 +22,8 @@
     next_module = "recorder"
 
     [module.daq.connection0]
-        type = "vme_optical_link"   # vme_optical_link or vme_usb
-        link_number = 0
+        type = "vme_usb"   # vme_optical_link or vme_usb
+        link_number = 59704
         board_number = 0
 
     [module.daq.board0]
