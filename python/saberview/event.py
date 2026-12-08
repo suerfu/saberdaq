@@ -34,6 +34,7 @@ class Event:
     waveforms: List[Waveform]
     timestamp: Optional[int] = None                      # Unix time of readout
     boards: Dict[int, dict] = field(default_factory=dict)  # board -> {counter, trigger_time_tag, ...}
+    arrival: Optional[float] = None                      # live: time.monotonic() when received
 
     def keys(self) -> List[Tuple[int, int]]:
         return [(w.board, w.channel) for w in self.waveforms]

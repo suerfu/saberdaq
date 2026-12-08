@@ -204,5 +204,34 @@ class TestFFT(unittest.TestCase):
             self.assertAlmostEqual(np.sum(noise ** 2) * f[1], variance, delta=0.05 * variance)   # Parseval
 
 
+class TestRate(unittest.TestCase):
+
+    def test_wraps(self):
+        from saberview.rate import TriggerRate
+        r = TriggerRate(window=5.0)
+        c0, t0 = 2 ** 24 - 120, 2 ** 31 - 10 ** 8        # both wrap during the run
+        for k in range(0, 2000, 50):                      # 100/s, every 50th event seen
+            sec = k / 100
+            r.add((c0 + k) % 2 ** 24, int(t0 + sec * 125e6) % 2 ** 31, coarse_s=sec, index=k)
+        self.assertAlmostEqual(r.rate(), 100.0, places=6)
+        self.assertAlmostEqual(r.span(), 5.0, places=6)
+
+    def test_long_gap_and_new_run(self):
+        from saberview.rate import TriggerRate
+        r = TriggerRate(window=float("inf"))
+        for k in range(100):                              # 50/s, computer clock jumps by 148 s
+            r.add(k, int(k * 2.5e6) % 2 ** 31, 1000 + k // 50 + (148 if k > 30 else 0), k)
+        self.assertAlmostEqual(r.rate(), 50.0, places=6)
+        r.add(0, 0, 2000, 0)                              # event numbers restart: reset
+        self.assertIsNone(r.rate())
+
+    def test_slow(self):
+        from saberview.rate import TriggerRate
+        r = TriggerRate(window=float("inf"))
+        for k in range(10):                               # one trigger every 30 s
+            r.add(k, int(k * 30 * 125e6) % 2 ** 31, 30.0 * k, k)
+        self.assertAlmostEqual(r.rate(), 1 / 30, places=6)
+
+
 if __name__ == "__main__":
     unittest.main()

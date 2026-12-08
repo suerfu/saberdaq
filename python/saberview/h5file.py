@@ -107,5 +107,11 @@ class H5EventFile:
                 timestamp = int(_attr(a, "timestamp"))
         return Event(index=k, waveforms=waveforms, timestamp=timestamp, boards=boards)
 
+    def timing(self, k):
+        """(counter, trigger_time_tag, timestamp) of event k of the first board, without the samples."""
+        a = self.boards[0]["group"][self.boards[0]["events"][k]].attrs
+        ts = _attr(a, "timestamp")
+        return _attr(a, "counter"), _attr(a, "trigger_time_tag"), (None if ts is None else int(ts))
+
     def close(self):
         self.file.close()

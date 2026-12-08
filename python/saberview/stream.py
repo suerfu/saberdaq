@@ -100,6 +100,7 @@ class LiveClient(threading.Thread):
                     self.status = "connected, waiting for events (is the run started?)"
                     while not self.stopped.is_set():
                         event = decode(*read_message(sock))
+                        event.arrival = time.monotonic()
                         with self.lock:
                             self.latest = event
                             self.pending.append(event)

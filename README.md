@@ -134,6 +134,7 @@ board, space pause, `r` reset histograms, `l` log scale, `s` save PNG, `q` quit.
 python3 python/saberdaq-viewer.py run001.hdf5                  # browse a file
 python3 python/saberdaq-viewer.py run001.hdf5 --event 120 --channel 0:1
 python3 python/saberdaq-viewer.py --live localhost:6510        # follow the running DAQ
+python3 python/saberdaq-viewer.py --live --log                 # pulse height on a log scale
 python3 python/saberdaq-viewer.py run001.hdf5 --event 5 --save ev5.png   # no window
 ```
 
@@ -143,8 +144,24 @@ The plot shows the waveform with:
 - the baseline and its window, the trigger position and the channel's trigger threshold,
 - the pulse region, and markers for the maximum and minimum.
 
-The panel on the right lists the event information (counter, trigger time tag, time) and the
-pulse analysis:
+With "log pulse height" (key `l`, or `--log`) the y axis shows instead the pulse height, the
+signal above the baseline in the direction of the pulse (baseline − ADC for negative pulses), on
+a logarithmic scale from 0.5 count. Small pulses, the pulse threshold, the trigger threshold and
+the baseline rms, and the tail of large pulses are then all visible together; samples at or
+below the baseline leave gaps. The integral stays on a linear axis.
+
+The panel on the right lists the event information (counter, trigger time tag, time), the
+trigger rate and the pulse analysis.
+
+The trigger rate is computed from the board's event counter and trigger time tag (125 MHz),
+so it counts every trigger, also those the live stream does not send (it sends at most one
+event per `update_interval`). Live, it is averaged over the last 5 s (`--rate-window`), and the
+rate of events received by the viewer is shown below it; for a file, it is computed from the
+50 events before and after the one shown. Intervals in which the time tag may have wrapped
+around more than once (over 8.6 s between two events received, e.g. a pause) are left out, so
+this is the rate while triggering.
+
+The pulse analysis includes:
 - baseline mean and rms,
 - raw maximum and minimum with their times,
 - amplitude and peak time,
@@ -154,7 +171,7 @@ pulse analysis:
 
 To navigate, use the buttons or the arrow keys (`←`/`→` event, `↑`/`↓` channel). `Home`/`End`
 go to the first and last event, and `b` toggles baseline subtraction, `i` the integral, `t`
-µs/ns, `f` following the live stream and `s` saves a PNG. In live mode the last 500 events are
+µs/ns, `l` the log pulse height, `f` following the live stream and `s` saves a PNG. In live mode the last 500 events are
 kept and can be browsed. The pulse finding threshold is `--nsigma` times the baseline rms
 (default 5).
 
