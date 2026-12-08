@@ -12,7 +12,7 @@ extern "C" SaberHDF5Recorder* create_SaberHDF5Recorder( plrsController* c ){ ret
 extern "C" void destroy_SaberHDF5Recorder( SaberHDF5Recorder* p ){ delete p;}
 
 
-SaberHDF5Recorder::SaberHDF5Recorder( plrsController* c) : plrsModuleRecorder(c){ next_addr = -1; }
+SaberHDF5Recorder::SaberHDF5Recorder( plrsController* c) : plrsModuleRecorder(c){ next_addr = -1; h5man = 0; }
 
 
 SaberHDF5Recorder::~SaberHDF5Recorder(){}
@@ -115,6 +115,13 @@ void SaberHDF5Recorder::Deconfigure(){
                 rdo = 0;
             }
         }
+    }
+
+    // The run ended without its closing event (stopped by an error): close the file anyway,
+    // so that it is complete (nb_events, timestamp_end) and readable.
+    if( h5man!=0 && h5man->IsFileOpen() ){
+        Print( "Run ended with an error; closing the output file.\n", ERR );
+        CloseOutput( 0 );
     }
     
     Print( this->GetModuleName() + " deconfigured.\n", DEBUG);
@@ -221,7 +228,8 @@ void SaberHDF5Recorder::CloseOutput( SaberDAQData* data ){
 
     Print( "Closing output HDF5 file...\n", INFO );
     
-    h5man->AddAttribute( "/", "timestamp_end", data->GetTimeStamp() );
+    // data is the closing event of the run, or 0 if the run ended with an error
+    h5man->AddAttribute( "/", "timestamp_end", data!=0 ? data->GetTimeStamp() : ctrl->GetTimeStamp() );
    
     for( unsigned int i=0; i<nb_adc_board; i++){
         stringstream ss;

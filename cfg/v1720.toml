@@ -176,7 +176,6 @@
 
 
 # Writes the events to an HDF5 file (name from --output or --prefix, see above).
-# SaberRawRecorder writes the raw binary format instead.
 [module.recorder]
     lib = "./lib/libsaberdaq.so"
     fcn = "SaberHDF5Recorder"
