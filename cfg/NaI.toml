@@ -48,9 +48,9 @@
 
         [module.daq.board0.channel0]
             enable = true
-            threshold = 3985
-            time_cross_threshold = 0
-            DAC = 7050
+            threshold = 4030
+            time_cross_threshold = 1
+            DAC = 6350
             local_trigger_enable = true
             fp_local_trigger_out_enable = false
             label = "PMT0-NaI"
@@ -78,7 +78,7 @@
         location = "rack"
 
     [setup.hv]
-        model = "NIM-RPH-042"
+        model = "NIM-RPH-032"
         location = "rack"
         extension = "no"
         voltage = -800
@@ -88,8 +88,8 @@
         model = ["custom", "AD8011", "ver1.0"]
         gain = 20
         shield = "none"
-        supply = ["+/-5V", "Kikusui-PMM18-2.5DU"]
-        status = ["on", "connected"]
+        supply = ["+/-5V", "Battery"]
+        status = ["on"]
 
     [setup.base]
         model = ["custom", "ver1.0"]
