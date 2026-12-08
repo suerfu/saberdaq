@@ -1,6 +1,7 @@
 #include "SaberRawRecorder.h"
 #include "SaberDAQData.h"
 #include "SaberDAQHeader.h"
+#include "plrsBackoff.h"
 
 #include <unistd.h>
 
@@ -21,18 +22,13 @@ void SaberRawRecorder::Configure(){
 
     // there should be an empty template data object pushed from DAQ object.
     
-    void* rdo = 0;
-    
-    while( rdo==0 && GetState()==CONFIG ){
-        
-        rdo = PullFromBuffer();
+    void* rdo = PullFromBuffer( CONFIG );   // waits; returns 0 if the state changes
 
-        // If state is no longer CONFIG due to error, return the memory and exit
-        if( GetState()!=CONFIG ){
-            if( rdo!=0 )
-    	        PushToBuffer( addr_nxt, rdo);
-            return;
-        }
+    // If state is no longer CONFIG due to error, return the memory and exit
+    if( GetState()!=CONFIG ){
+        if( rdo!=0 )
+            PushToBuffer( addr_nxt, rdo);
+        return;
     }
 
     
@@ -220,6 +216,7 @@ void SaberRawRecorder::PostRun(){
     bool exit_ok = false;
     
     void* rdo = 0;
+    plrsBackoff idle;
 
     while( rdo==0 && GetState()!=ERROR ){
 
@@ -239,9 +236,11 @@ void SaberRawRecorder::PostRun(){
 
 			PushToBuffer( addr_nxt, rdo);
 			rdo = 0;
+            idle.Reset();
+            continue;
 		}
 
-        sched_yield();
+        idle.Wait();
 	}
 
     // ****** close event header

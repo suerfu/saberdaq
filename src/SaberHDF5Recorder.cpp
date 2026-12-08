@@ -1,6 +1,7 @@
 #include "SaberHDF5Recorder.h"
 #include "SaberDAQData.h"
 #include "SaberDAQHeader.h"
+#include "plrsBackoff.h"
 
 #include <unistd.h>
 #include <iomanip>
@@ -62,10 +63,7 @@ void SaberHDF5Recorder::Configure(){
     // =========================================================
 
     Print("Configuring HDF5 file metadata using empty data template...\n", DEBUG);
-    void* rdo = 0;
-    while( rdo==0 && GetState()==CONFIG ){
-        rdo = PullFromBuffer();
-    }
+    void* rdo = PullFromBuffer( CONFIG );   // waits; returns 0 if the state changes
 
     // If state is no longer CONFIG due to error, return the memory and exit
     if( GetState()!=CONFIG ){
@@ -90,12 +88,17 @@ void SaberHDF5Recorder::Deconfigure(){
     Print( this->GetModuleName() + " deconfiguring...\n", DEBUG);
     
     void* rdo = 0;
+    plrsBackoff idle;
     
     while( GetState()!=ERROR ){
         
         rdo = PullFromBuffer();
         
-        if( rdo!=0 ){
+        if( rdo==0 ){
+            idle.Wait();
+        }
+        else{
+            idle.Reset();
             
             SaberDAQData* d = reinterpret_cast<SaberDAQData*>(rdo);
             

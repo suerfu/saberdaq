@@ -1,6 +1,7 @@
 #include "SaberDAQ.h"
 #include "SaberDAQData.h"
 #include "SaberDAQHeader.h"
+#include "plrsBackoff.h"
 
 #include <algorithm>
 #include <sstream>
@@ -474,6 +475,8 @@ void SaberDAQ::Event(){
     void* vptr = 0;
     SaberDAQData* rdo = 0;
 
+    // wait for a free buffer to come back from the last module
+    plrsBackoff no_buffer;
     while( vptr==0 ){
 
         vptr = PullFromBuffer();
@@ -482,7 +485,7 @@ void SaberDAQ::Event(){
             break;
         }
 
-        sched_yield();
+        no_buffer.Wait();
     }
 
     // valid rdo
@@ -571,10 +574,20 @@ void SaberDAQ::PreRun(){
 
 void SaberDAQ::Run(){
 
+    // Poll the boards as fast as possible while events come in. When no event was read,
+    // wait a little longer each time (up to 1 ms) instead of polling the VME bus at 100% CPU;
+    // the boards keep storing triggers in their own memory meanwhile.
+    plrsBackoff idle;
+
     while( GetState()==RUN ){
+        unsigned int before = event_counter;
         PreEvent();
         Event();
         PostEvent();
+        if( event_counter!=before )
+            idle.Reset();
+        else
+            idle.Wait();
     }
 
 }

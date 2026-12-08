@@ -1,6 +1,7 @@
 #include "SaberEventFilter.h"
 #include "SaberDAQData.h"
 #include "SaberDAQHeader.h"
+#include "plrsBackoff.h"
 
 
 extern "C" SaberEventFilter* create_SaberEventFilter( plrsController* c ){ return new SaberEventFilter(c);}
@@ -157,6 +158,7 @@ void SaberEventFilter::PostRun(){
 
     bool exit_ok = false;
     void* rdo = 0;
+    plrsBackoff idle;
 
     while( rdo==0 && GetState()!=ERROR ){
 
@@ -176,12 +178,14 @@ void SaberEventFilter::PostRun(){
                 PushToBuffer( addr_prev, d);
 
 			rdo = 0;
+            idle.Reset();
 		}
+        else{
+            idle.Wait();
+        }
 
         if( exit_ok )
             break;
-
-        sched_yield();
 	}
     Print( "run ended.\n", DEBUG);
 }

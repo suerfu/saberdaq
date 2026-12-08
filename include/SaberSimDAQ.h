@@ -2,6 +2,7 @@
     #define SABERSIMDAQ_H 1
 
 #include "plrsStateMachine.h"
+#include "plrsBackoff.h"
 #include "SaberDAQData.h"
 #include "CAENV1720Parameter.h"
 
@@ -49,6 +50,8 @@ protected:
     void PostRun();
 
 private:
+
+    plrsBackoff no_buffer;  //!< waits a little longer each time no free buffer is available
 
     int GetNextModuleID();
 

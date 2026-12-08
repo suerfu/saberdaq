@@ -150,9 +150,10 @@ void SaberSimDAQ::Run(){
 
     void* rdo = PullFromBuffer();
     if( rdo==0 ){
-        sched_yield();
+        no_buffer.Wait();       // all buffers are downstream: wait instead of spinning
         return;
     }
+    no_buffer.Reset();
 
     SaberDAQData* data = reinterpret_cast<SaberDAQData*>( rdo );
     if( data->IsHeader() ){     // closing header of a previous run coming back

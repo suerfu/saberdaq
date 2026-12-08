@@ -109,9 +109,7 @@ void SaberGraphics::Configure(){
         Print( "Live event streaming is disabled.\n", ERR );
 
     // The DAQ module sends one template event (header) during configuration; pass it on.
-    void* rdo = 0;
-    while( rdo==0 && GetState()==CONFIG )
-        rdo = PullFromBuffer();
+    void* rdo = PullFromBuffer( CONFIG );   // waits; returns 0 if the state changes
     if( rdo!=0 )
         PushToBuffer( GetNextModuleID(), rdo );
 
