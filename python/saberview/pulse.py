@@ -86,29 +86,18 @@ def analyze(samples, sampling_ns: float = 4.0, pre_trigger: Optional[int] = None
     if n == 0:
         raise ValueError("empty waveform")
 
-    nb = baseline_window(n, pre_trigger)
-    base = x[:nb]
-    baseline = float(np.mean(base))
-    rms = float(np.std(base))
-
-    imax, imin = int(np.argmax(x)), int(np.argmin(x))
+    baseline, rms, nb = estimate_baseline(x, pre_trigger)
     if polarity is None:
-        polarity = 1 if (x[imax] - baseline) >= (baseline - x[imin]) else -1
+        polarity = detect_polarity(x, baseline)
     polarity = 1 if polarity > 0 else -1
 
     signal = polarity * (x - baseline)
-    cumulative = np.cumsum(signal) * dt
-
     ipeak = int(np.argmax(signal))
     amplitude = float(signal[ipeak])
     threshold = max(nsigma * rms, min_threshold)
 
     start = end = None
-    integral = 0.0
-    rise = fall = mean_time = None
-    found = amplitude > threshold
-
-    if found:
+    if amplitude > threshold:
         # walk out from the peak until the smoothed signal is back at the noise level
         k = max(1, int(smooth))
         smoothed = np.convolve(signal, np.ones(k) / k, mode="same") if k > 1 else signal
@@ -117,7 +106,59 @@ def analyze(samples, sampling_ns: float = 4.0, pre_trigger: Optional[int] = None
         after = np.nonzero(below[ipeak:])[0]
         start = int(before[-1]) + 1 if len(before) else 0
         end = ipeak + int(after[0]) if len(after) else n
+
+    return build_pulse(raw, dt, nb, baseline, rms, polarity, threshold, start, end)
+
+
+def estimate_baseline(samples, pre_trigger: Optional[int] = None, nb: Optional[int] = None):
+    """(baseline, rms, nb): mean and rms of the first nb samples (default: baseline_window)."""
+    x = np.asarray(samples, dtype=np.float64)
+    if nb is None:
+        nb = baseline_window(len(x), pre_trigger)
+    nb = max(1, min(int(nb), len(x)))
+    return float(np.mean(x[:nb])), float(np.std(x[:nb])), nb
+
+
+def detect_polarity(samples, baseline: float) -> int:
+    x = np.asarray(samples, dtype=np.float64)
+    return 1 if (x.max() - baseline) >= (baseline - x.min()) else -1
+
+
+def build_pulse(samples, sampling_ns: float, baseline_end: int, baseline: float, baseline_rms: float,
+                polarity: int, threshold: float, start: Optional[int], end: Optional[int],
+                found: Optional[bool] = None) -> PulseInfo:
+    """Computes all pulse quantities once the baseline and the pulse region [start, end) are known.
+
+    This is the common back end of the pulse finders: a custom finder (see saberview.plugin)
+    only has to decide the baseline and the region. start=None means no pulse was found; the
+    amplitude and peak are then still those of the whole waveform. found defaults to
+    "start is not None"."""
+    raw = np.asarray(samples)
+    x = raw.astype(np.float64)
+    n = len(x)
+    dt = float(sampling_ns)
+    polarity = 1 if polarity > 0 else -1
+    imax, imin = int(np.argmax(x)), int(np.argmin(x))
+    signal = polarity * (x - baseline)
+    cumulative = np.cumsum(signal) * dt
+
+    if start is not None:
+        start = max(0, min(int(start), n - 1))
+        end = n if end is None else max(start + 1, min(int(end), n))
+    if found is None:
+        found = start is not None
+
+    integral = 0.0
+    rise = fall = mean_time = None
+    if start is not None:
         seg = signal[start:end]
+        ipeak = start + int(np.argmax(seg))
+    else:
+        seg = None
+        ipeak = int(np.argmax(signal))
+    amplitude = float(signal[ipeak])
+
+    if seg is not None:
         integral = float(np.sum(seg) * dt)
 
         # 10% / 90% crossings by linear interpolation
@@ -143,13 +184,13 @@ def analyze(samples, sampling_ns: float = 4.0, pre_trigger: Optional[int] = None
         if weights.sum() > 0:
             mean_time = float(np.sum(weights * np.arange(len(seg))) / weights.sum() * dt)
 
-    total_integral = float(np.sum(signal[nb:]) * dt)
+    total_integral = float(np.sum(signal[baseline_end:]) * dt)
 
     return PulseInfo(
-        baseline=baseline, baseline_rms=rms, baseline_end=nb, polarity=polarity,
+        baseline=baseline, baseline_rms=baseline_rms, baseline_end=int(baseline_end), polarity=polarity,
         raw_max=int(raw[imax]), raw_max_time=imax * dt,
         raw_min=int(raw[imin]), raw_min_time=imin * dt,
-        amplitude=amplitude, peak_time=ipeak * dt, found=found, threshold=threshold,
+        amplitude=amplitude, peak_time=ipeak * dt, found=bool(found), threshold=float(threshold),
         start=start, end=end, integral=integral, total_integral=total_integral,
         rise_time=rise, fall_time=fall, mean_time=mean_time,
         saturated=bool(np.any(raw <= 0) or np.any(raw >= ADC_MAX)),

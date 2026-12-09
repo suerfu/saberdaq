@@ -93,3 +93,5 @@ install(PROGRAMS
     DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(DIRECTORY python/saberview DESTINATION ${CMAKE_INSTALL_BINDIR}
     PATTERN "__pycache__" EXCLUDE)
+install(FILES python/examples/viewer_module_template.py
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/saberdaq/examples)

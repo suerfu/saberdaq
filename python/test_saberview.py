@@ -233,5 +233,199 @@ class TestRate(unittest.TestCase):
         self.assertAlmostEqual(r.rate(), 1 / 30, places=6)
 
 
+class TestPlugins(unittest.TestCase):
+
+    def setUp(self):
+        from saberview.plugin import Registry
+        self.reg = Registry()
+        self.reg.load_builtin()
+        self.reg.finder_name = "threshold"
+
+    def ctx(self, samples=None, pol=-1):
+        from saberview.event import Event, Waveform
+        from saberview.plugin import Context
+        w = Waveform(board=0, channel=0, samples=synthetic() if samples is None else samples,
+                     pre_trigger=250, polarity=pol)
+        return Context(waveform=w, event=Event(index=0, waveforms=[w]))
+
+    def test_default_finder_is_analyze(self):
+        from saberview.plugin import run
+        c = self.ctx()
+        run(self.reg, c)
+        p = analyze(c.samples, 4.0, 250, -1)
+        for f in ("baseline", "amplitude", "start", "end", "integral", "rise_time", "fall_time", "mean_time"):
+            self.assertEqual(getattr(c.pulse, f), getattr(p, f), f)
+
+    def test_all_finders_and_overlays(self):
+        from saberview.plugin import run
+        for finder in self.reg.names("finder"):
+            self.reg.set_finder(finder)
+            for o in self.reg.names("overlay"):
+                self.reg.enable(o)
+            c = self.ctx()
+            errors = run(self.reg, c)
+            self.assertEqual(errors, {}, finder)
+            self.assertTrue(c.pulse.found, finder)
+            self.assertAlmostEqual(c.pulse.amplitude, 500, delta=15)
+            for m in self.reg.overlays():
+                self.assertIsInstance(m.info(c, c.results[m.name]), list)
+        r = c.results
+        self.assertAlmostEqual(r["decay time fit"]["tau"], 250, delta=25)
+        self.assertEqual(len(r["multiple pulses"]["peaks"]), 1)
+        self.assertLess(abs(r["CFD time"]["from_trigger"]), 20)
+        self.assertTrue(0 < r["PSD prompt/total"]["ratio"] < 1)
+
+    def test_noise_only(self):
+        from saberview.plugin import run
+        rng = np.random.default_rng(5)
+        noise = np.round(2000 + rng.normal(0, 2, 2500)).astype(np.int32)
+        for o in self.reg.names("overlay"):
+            self.reg.enable(o)
+        for finder in ("threshold", "leading edge"):
+            self.reg.set_finder(finder)
+            c = self.ctx(noise)
+            self.assertEqual(run(self.reg, c), {})
+            self.assertFalse(c.pulse.found, finder)
+
+    def test_two_pulses(self):
+        from saberview.plugin import run
+        w = synthetic(noise=1.0)
+        w2 = synthetic(pre=1200, amp=200, noise=0.0, base=0.0)
+        self.reg.enable("multiple pulses")
+        c = self.ctx(w + w2)
+        run(self.reg, c)
+        peaks = c.results["multiple pulses"]["peaks"]
+        self.assertEqual(len(peaks), 2)
+        self.assertTrue(1200 < peaks[1] < 1230)     # onset at 1200, peak ~14 samples later
+
+    def test_params(self):
+        from saberview.plugin import Param
+        m = self.reg.get("threshold")
+        m.set_value("nsigma", "7.5")
+        self.assertEqual(m.p.nsigma, 7.5)
+        with self.assertRaises(ValueError):
+            m.set_value("nsigma", "x")
+        with self.assertRaises(ValueError):
+            m.set_value("polarity", "sideways")
+        with self.assertRaises(ValueError):
+            m.set_value("nsigma", -1)
+        self.assertEqual(Param("b", True).convert("off"), False)
+        self.assertEqual(Param("n", 3).convert("4"), 4)
+        state = self.reg.state()
+        from saberview.plugin import Registry
+        other = Registry()
+        other.load_builtin()
+        other.restore(state)
+        self.assertEqual(other.get("threshold").p.nsigma, 7.5)
+        m.reset()
+        self.assertEqual(m.p.nsigma, 5.0)
+
+    def test_user_module_load_reload_error(self):
+        from saberview.plugin import run
+        code = """
+from saberview.plugin import Overlay, Param
+class Mine(Overlay):
+    name = "mine"
+    params = [Param("k", %s)]
+    def compute(self, ctx):
+        return self.p.k * ctx.pulse.amplitude
+    def info(self, ctx, r):
+        return [str(r)]
+class _Helper(Overlay):
+    pass
+"""
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "mine.py")
+            with open(path, "w") as f:
+                f.write(code % "2.0")
+            self.assertEqual(self.reg.load_path(d), 1)
+            self.assertNotIn("_Helper", self.reg.classes)
+            self.reg.enable("mine")
+            c = self.ctx()
+            run(self.reg, c)
+            self.assertAlmostEqual(c.results["mine"], 2 * c.pulse.amplitude)
+            self.reg.get("mine").set_value("k", 3.0)
+            with open(path, "w") as f:      # edit and reload: the value set by the user is kept
+                f.write((code % "2.0").replace("self.p.k *", "-self.p.k *"))
+            self.reg.reload()
+            run(self.reg, c)
+            self.assertAlmostEqual(c.results["mine"], -3 * c.pulse.amplitude)
+            # a broken file is reported, not raised
+            with open(os.path.join(d, "broken.py"), "w") as f:
+                f.write("this is not python\n")
+            self.reg.reload()
+            self.assertTrue(any("broken.py" in e for e in self.reg.errors))
+            self.assertIn("mine", self.reg.classes)
+
+    def test_failing_overlay(self):
+        from saberview.plugin import Overlay, run
+
+        class Bad(Overlay):
+            name = "bad"
+
+            def compute(self, ctx):
+                raise RuntimeError("boom")
+        self.reg.register(Bad, "test")
+        self.reg.enable("bad")
+        self.reg.enable("CFD time")
+        c = self.ctx()
+        errors = run(self.reg, c)
+        self.assertIn("boom", errors["bad"])
+        self.assertIn("CFD time", c.results)
+
+    def test_template(self):
+        from saberview.plugin import run
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "examples", "viewer_module_template.py")
+        self.assertEqual(self.reg.load_path(path), 2, self.reg.errors)
+        self.reg.set_finder("median baseline")
+        self.reg.enable("trapezoid filter")
+        c = self.ctx()
+        self.assertEqual(run(self.reg, c), {})
+        self.assertTrue(c.pulse.found)
+
+
+class TestRender(unittest.TestCase):
+
+    def test_render_all(self):
+        import matplotlib
+        matplotlib.use("Agg")
+        from matplotlib.figure import Figure
+        from saberview.event import Event, Waveform
+        from saberview.plugin import Overlay, Registry
+        from saberview.render import Display, Renderer
+
+        class Src:
+            live = False
+
+            def describe(self):
+                return "test"
+
+            def rate_lines(self, k):
+                return []
+
+        class BadDraw(Overlay):
+            name = "bad draw"
+
+            def draw(self, ax, ctx, r):
+                raise ValueError("no")
+        reg = Registry()
+        reg.load_builtin()
+        reg.finder_name = "threshold"
+        reg.register(BadDraw)
+        for o in reg.names("overlay"):
+            reg.enable(o)
+        w = Waveform(board=0, channel=0, samples=synthetic(), pre_trigger=250, polarity=-1, threshold=3950)
+        ev = Event(index=4, waveforms=[w], timestamp=1700000000, boards={0: {"counter": 4}})
+        for disp in (Display(), Display(log=True, subtract=True, us=False, integral=False)):
+            fig = Figure()
+            r = Renderer(fig, reg, disp, report=True)
+            info = r.render(Src(), 0, ev, (0, 0))
+            fig.canvas.draw()
+            self.assertIn("pulse [threshold]", info)
+            self.assertIn("decay τ", info)
+            self.assertIn("bad draw", r.errors)
+            self.assertIn("ERROR draw", info)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -15,6 +15,7 @@ saberdaq package depends on:
   - it is recommended to build HDF5 from source, with `-DHDF5_BUILD_CPP_LIB:BOOL=ON` option to enable C++ support
 - Python 3 with numpy and matplotlib for the real-time monitor and the event viewer, plus h5py
   to open HDF5 files in the viewer (`pip install numpy matplotlib h5py`)
+  - the event viewer window uses Tk (tkinter); on Debian/Ubuntu it is the package `python3-tk`
 
 ROOT is no longer needed: the real-time graphics are Python programs (see below).
 
@@ -128,30 +129,44 @@ board, space pause, `r` reset histograms, `l` log scale, `s` save PNG, `q` quit.
 
 ## Event viewer
 
-`saberdaq-viewer.py` shows events one at a time, from an HDF5 file or from the live stream:
+`saberdaq-viewer.py` shows events one at a time, from HDF5 files or from the live stream:
 
 ```
-python3 python/saberdaq-viewer.py run001.hdf5                  # browse a file
+python3 python/saberdaq-viewer.py                               # open folders/files from the window
+python3 python/saberdaq-viewer.py data/                         # open a data folder
+python3 python/saberdaq-viewer.py run001.hdf5                   # browse a file
 python3 python/saberdaq-viewer.py run001.hdf5 --event 120 --channel 0:1
-python3 python/saberdaq-viewer.py --live localhost:6510        # follow the running DAQ
-python3 python/saberdaq-viewer.py --live --log                 # pulse height on a log scale
+python3 python/saberdaq-viewer.py --live localhost:6510         # follow the running DAQ
+python3 python/saberdaq-viewer.py --live --log                  # pulse height on a log scale
 python3 python/saberdaq-viewer.py run001.hdf5 --event 5 --save ev5.png   # no window
 ```
+
+The window (Tk, which comes with Python) has three parts:
+
+- **Data browser** (left). The data folders you open, with their sub-folders and HDF5 files,
+  plus single files and live connections. Double-click a file to show it. Folders are re-read
+  every few seconds, so new runs appear while the DAQ writes them. To close a folder, file or
+  live connection, select it and press `Close` (or `Delete`, or use the right-click menu);
+  closing a folder also closes the file shown from it. The open folders are still there the
+  next time the viewer starts. File > Recent Files / Recent Folders reopen earlier ones.
+- **Plot** (centre), with the matplotlib toolbar (zoom, pan, back to full view), the
+  event navigation and the channel selector.
+- **Tabs** (right): *Info* (event and pulse information), *Analysis* (pulse finder, overlays
+  and their settings) and *File* (attributes of the file and its boards, including the
+  configuration used for the run).
 
 The plot shows the waveform with:
 - the running integral of the baseline-subtracted pulse, as a second line with its own y axis
   on the right,
 - the baseline and its window, the trigger position and the channel's trigger threshold,
-- the pulse region, and markers for the maximum and minimum.
+- the pulse region, and markers for the maximum and minimum,
+- whatever the enabled overlays draw.
 
 With "log pulse height" (key `l`, or `--log`) the y axis shows instead the pulse height, the
 signal above the baseline in the direction of the pulse (baseline − ADC for negative pulses), on
 a logarithmic scale from 0.5 count. Small pulses, the pulse threshold, the trigger threshold and
 the baseline rms, and the tail of large pulses are then all visible together; samples at or
 below the baseline leave gaps. The integral stays on a linear axis.
-
-The panel on the right lists the event information (counter, trigger time tag, time), the
-trigger rate and the pulse analysis.
 
 The trigger rate is computed from the board's event counter and trigger time tag (125 MHz),
 so it counts every trigger, also those the live stream does not send (it sends at most one
@@ -169,14 +184,63 @@ The pulse analysis includes:
 - 10–90% rise time, 90–10% fall time and mean time,
 - whether the waveform saturated.
 
-To navigate, use the buttons or the arrow keys (`←`/`→` event, `↑`/`↓` channel). `Home`/`End`
-go to the first and last event, and `b` toggles baseline subtraction, `i` the integral, `t`
-µs/ns, `l` the log pulse height, `f` following the live stream and `s` saves a PNG. In live mode the last 500 events are
-kept and can be browsed. The pulse finding threshold is `--nsigma` times the baseline rms
-(default 5).
+Keys: `←`/`→` (or `p`/`n`) event, `↑`/`↓` channel, `Home`/`End` first and last event, `g` go to
+an event; `b` baseline subtraction, `i` integral, `t` µs/ns, `l` log pulse height, `f` follow
+the live stream, `s` save a PNG of the plot and the info panel in the current directory.
+`Ctrl+O` open a file, `Ctrl+D` open a folder, `Ctrl+L` connect to a live DAQ, `Ctrl+W` close
+the file, `Ctrl+S` save the plot as..., `Ctrl+R` reload the analysis modules, `Ctrl+Q` quit
+(Help > Keyboard Shortcuts). In live mode the last 500 events are kept and can be browsed.
+
+The open folders, recent files, display options and module settings are saved in
+`~/.config/saberdaq/viewer.json`; `--fresh` starts without them.
+
+### Analysis modules
+
+How the pulse is found and what else is computed and drawn is done by modules, chosen in the
+Analysis tab or menu:
+
+- **Pulse finder** (one at a time) decides the baseline and the pulse region; the quantities
+  above (integral, rise time, ...) are then computed from them. Built in:
+  `threshold` (the default: peak above `nsigma` x baseline rms, region extended until the
+  signal is back at the noise level, so it includes slow scintillation tails),
+  `fixed window` (a fixed integration window relative to the trigger) and
+  `leading edge` (a fixed-length gate opened where the signal first crosses a threshold).
+- **Overlays** (any number) compute more, draw on the plot and add lines to the info panel.
+  Built in: `moving average`, `multiple pulses` (pile-up / afterpulses), `CFD time`
+  (constant-fraction timing), `decay time fit` (exponential fit of the tail), `PSD
+  prompt/total` (pulse shape discrimination) and `window integrals` (up to three windows
+  relative to the trigger).
+
+Click a module's name in the Analysis tab to see its description and change its parameters
+(they apply at once). From the command line:
+
+```
+python3 python/saberdaq-viewer.py --list-modules
+python3 python/saberdaq-viewer.py run001.hdf5 --finder "fixed window" --set "fixed window.length_ns=1500" \
+        --overlay "CFD time" --overlay "decay time fit"
+```
+
+`--nsigma` still sets the threshold of the `threshold` finder (default 5).
+
+**Writing a module.** A module is a Python class in a `.py` file: derive from
+`saberview.plugin.PulseFinder` or `saberview.plugin.Overlay`, list its parameters, and write
+`compute()` (and for overlays `draw()` and `info()`). A pulse finder usually only decides the
+baseline and the region and calls `saberview.pulse.build_pulse`, which computes the rest.
+`python/examples/viewer_module_template.py` is a commented example with a trapezoidal filter
+overlay and a median-baseline pulse finder; `saberview/plugin.py` documents what a module
+receives. Modules are loaded from:
+
+- `~/.config/saberdaq/viewer-modules/` (every start),
+- the directories in `$SABERVIEW_MODULES`,
+- `--modules FILE_OR_FOLDER` or Analysis > Load Module File... / Add Module Folder... (also
+  remembered for the next start).
+
+Edit a module while the viewer runs and press `Ctrl+R` to reload it; parameter values you set
+are kept. A module that fails to load or raises an error is reported (Analysis > Show Loading
+Errors, the status bar and the info panel) without stopping the viewer.
 
 The analysis code is in the `saberview` package (`python/saberview`), which can also be used
-from notebooks:
+from notebooks (the modules too: `saberview.plugin.Registry`, `saberview.plugin.run`):
 
 ```python
 import sys; sys.path.insert(0, "python")
