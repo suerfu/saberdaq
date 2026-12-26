@@ -399,6 +399,16 @@ polaris --cfg cfg/sim_gui.toml --output sim.hdf5 -e 1000
 The pulse shape and rate are set in `[module.daq.simulation]` (rate, baseline, noise,
 decay_ns, rise_ns, polarity, peak_amplitude, peak_fraction, seed).
 
+To try the live viewers without polaris at all, `python/saberdaq-dummy.py` replays the events
+of a recorded HDF5 file as a SaberGraphics stream, at a fixed rate and looping over the file:
+
+```
+python3 python/saberdaq-dummy.py run.hdf5 --rate 20      # listens on localhost:6510
+python3 python/saberdaq-web.py --live data/              # or saberdaq-viewer.py --live
+```
+
+Options: `--port`, `--bind`, `--start` (first event), `--once` (stop at the end of the file).
+
 # Format of output HDF5 file
 
 In the output HDF5 file, each ADC board will correspond to one group. For CAEN V1720 ADC board, each board (group) will have a number of enabled channels
