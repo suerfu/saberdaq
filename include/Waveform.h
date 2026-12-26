@@ -79,10 +79,10 @@ public:
     int Min() { return *std::min_element(waveform.begin(), waveform.end());}
 
     /// Index of the maximum sample.
-    int MaxPosition() { return *std::max_element(waveform.begin(), waveform.end()) - waveform.begin();}
+    int MaxPosition() { return std::max_element(waveform.begin(), waveform.end()) - waveform.begin();}
 
     /// Index of the minimum sample.
-    int MinPosition() { return *std::min_element(waveform.begin(), waveform.end()) - waveform.begin();}
+    int MinPosition() { return std::min_element(waveform.begin(), waveform.end()) - waveform.begin();}
 
     typename vector<T>::iterator begin() { return waveform.begin();}
 

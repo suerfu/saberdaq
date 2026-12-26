@@ -72,7 +72,7 @@ int SaberDecoder::Decode(ifstream* in) {
 
     cout << "\tTotal " << bytes_total << " bytes" << endl;
 
-    if (DecodeHeader() < -1) {
+    if (DecodeHeader() < 0) {
         cerr << "Failed to decode the global header.\n";
         return -1;
     }
@@ -105,6 +105,11 @@ int SaberDecoder::Decode(ifstream* in) {
     cout << "    bytes per event read from header: " << bytes_per_event << endl;
     #endif
 
+    if (bytes_per_event == 0) {
+        cerr << "No ADC board with enabled channels in the file header.\n";
+        return -1;
+    }
+
     int nevt = (bytes_total - bytes_header_beg - bytes_header_end) / bytes_per_event;
     cout << "number of event : " << nevt << endl;
 
@@ -122,7 +127,7 @@ int SaberDecoder::Decode(ifstream* in) {
 // after the event data.
 int SaberDecoder::DecodeHeader() {
 
-    if (!(*input) || input == 0) {
+    if (input == 0 || !(*input)) {
         cerr << "input file is not in good status.\n";
         return -1;
     }
@@ -368,8 +373,8 @@ vector<SaberRawWaveform> SaberDecoder::GetEvent(uint64_t ID) {
 
         // check if channel mask is consistent
         //
-        uint32_t channel_mask = Read(*input);
-        channel_mask &= 0x0ff;
+        uint32_t word1 = Read(*input);
+        uint32_t channel_mask = word1 & 0x0ff;
         if (param_adc[bd].ch_enable_mask != channel_mask) {
             cerr << "channel enable mask inconsistent:"
                  << " from config file board" << dec << bd
@@ -378,7 +383,7 @@ vector<SaberRawWaveform> SaberDecoder::GetEvent(uint64_t ID) {
             return vector<SaberRawWaveform>();
         }
 
-        uint32_t option = ((channel_mask >> 8) & 0xffff);
+        uint32_t option = ((word1 >> 8) & 0xffff);
 
         // find out number of enabled channels
         int nchan_enabled = 0;
@@ -486,6 +491,14 @@ void SaberDecoder::WriteHDF5(H5FileManager* h5man) {
     // Iterate over events of each board
     //
 
+    // GetEvent() returns the waveforms of all boards, board after board
+    unsigned int nchannel_total = 0;
+    for (unsigned int i = 0; i < adcparam.size(); i++)
+        nchannel_total += adcparam[i].GetNChannelEnabled();
+
+    unsigned int first_channel = 0;
+        // index in GetEvent()'s vector of the first waveform of board i
+
     for (unsigned int i = 0; i < adcparam.size(); i++) {
 
         uint64_t ID = 0;
@@ -506,6 +519,8 @@ void SaberDecoder::WriteHDF5(H5FileManager* h5man) {
 
         uint32_t ttt;
             // trigger time tag
+        uint32_t option;
+            // option (pattern) field of the board's event header
 
 
         // Add total number of events as an attribute
@@ -532,21 +547,21 @@ void SaberDecoder::WriteHDF5(H5FileManager* h5man) {
             //cout << "Retrieved event " << ID << endl;
             //
 
+            // GetEvent() returns an empty vector for an event it cannot decode
+            if (event.size() != nchannel_total) {
+                cerr << "Warning: event " << ID
+                     << " nb of raw waveform is different from nb of enabled channels!\n";
+                break;
+            }
             if (ID == 0) {
-                if (event.size() != nchannel) {
-                    cerr << "Warning: event " << ID
-                         << " nb of raw waveform is different from nb of enabled channels!\n";
-                    break;
-                }
-                else if (event.size() > 0) {
-                    if (event[0].size() != nsample)
-                        cerr << "Warning: nb of events in raw waveform " << event[0].size()
-                             << " is different from that expected from C1720Parameter " << nsample << endl;
-                }
+                if (event[first_channel].size() != nsample)
+                    cerr << "Warning: nb of events in raw waveform " << event[first_channel].size()
+                         << " is different from that expected from C1720Parameter " << nsample << endl;
             }
 
-            ttt = event[0].GetTrigTimeTag();
-            eventID = event[0].GetEventID();
+            ttt = event[first_channel].GetTrigTimeTag();
+            eventID = event[first_channel].GetEventID();
+            option = event[first_channel].GetOptionField();
 
             unsigned int dim[2] = { nchannel, nsample};
                 // rank, or dimension of the output data
@@ -554,7 +569,7 @@ void SaberDecoder::WriteHDF5(H5FileManager* h5man) {
 
             for (unsigned int m = 0; m < nchannel; m++) {
                 for (unsigned int n = 0; n < nsample; n++) {
-                    data[m * nsample + n] = event[m][n];
+                    data[m * nsample + n] = event[first_channel + m][n];
                 }
             }
 
@@ -583,7 +598,7 @@ void SaberDecoder::WriteHDF5(H5FileManager* h5man) {
             h5man->AddAttribute(evtname.str(), "index", ID);
             h5man->AddAttribute(evtname.str(), "eventID", eventID);
             h5man->AddAttribute(evtname.str(), "trigger_time_tag", ttt);
-            h5man->AddAttribute(evtname.str(), "option", ttt);
+            h5man->AddAttribute(evtname.str(), "option", option);
 
             // If there are max_evt_per_set (1 million currently) events in the dataset, or for-loop
             // reached its end, increment the dataset index and reset event counter to be 0.
@@ -610,7 +625,16 @@ void SaberDecoder::WriteHDF5(H5FileManager* h5man) {
         }
         cout << endl;
 
+        // stopped early on an undecodable event: close the dataset being filled
+        if (evt_counter > 0) {
+            stringstream dsetname;
+            dsetname << "/adc_" << i << "/dataset_" << dataset_index;
+            h5man->AddAttribute(dsetname.str(), "nb_events", evt_counter);
+        }
+
         delete [] data;
+
+        first_channel += nchannel;
     }
 
 }

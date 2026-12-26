@@ -56,6 +56,12 @@ void SaberSimDAQ::Configure() {
     noise          = cparser->GetDouble(sim + "noise", 1.5);
     decay_ns       = cparser->GetDouble(sim + "decay_ns", 250.);
     rise_ns        = cparser->GetDouble(sim + "rise_ns", 15.);
+    if (!(rise_ns > 0 && decay_ns > 0 && rise_ns != decay_ns)) {
+        // the pulse shape exp(-t/decay) - exp(-t/rise) is zero (or undefined) otherwise
+        Print("simulation: rise_ns and decay_ns must be positive and different\n", ERR);
+        SetStatus(ERROR);
+        return;
+    }
     polarity       = cparser->GetDouble(sim + "polarity", -1.) < 0 ? -1. : 1.;
     peak_amplitude = cparser->GetDouble(sim + "peak_amplitude", 600.);
     peak_fraction  = cparser->GetDouble(sim + "peak_fraction", 0.3);

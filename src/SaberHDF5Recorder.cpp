@@ -16,7 +16,7 @@ extern "C" void destroy_SaberHDF5Recorder(SaberHDF5Recorder* p) { delete p;}
 
 SaberHDF5Recorder::SaberHDF5Recorder(plrsController* c) : plrsModuleRecorder(c) { next_addr = -1; h5man = 0; }
 
-SaberHDF5Recorder::~SaberHDF5Recorder() {}
+SaberHDF5Recorder::~SaberHDF5Recorder() { delete h5man; }
 
 int SaberHDF5Recorder::GetNextModuleID() {
 
@@ -44,6 +44,7 @@ void SaberHDF5Recorder::Configure() {
     // Initialize HDF5 manager. Data will be written in ConfigureOutput.
     // =========================================================
 
+    delete h5man;   // the manager of the previous configuration (its file is closed by now)
     h5man = new H5FileManager();
     Print("Initialized HDF5 file manager.\n", DEBUG);
 
@@ -378,12 +379,11 @@ void SaberHDF5Recorder::WriteToOutput(SaberDAQData* data) {
         h5man->AddAttribute(evtname.str(), "trigger_time_tag", ttt);
         h5man->AddAttribute(evtname.str(), "option", option);
         h5man->AddAttribute(evtname.str(), "timestamp", timestamp);
-
-
-        evt_counter++;
-            // Every time an event is written, increment the counter to keep track of number of events.
-            // This will be written into the HDF5 file later.
-            // In previous versions, this was done before the writing, causing an event offset of 1.
     }
+
+    evt_counter++;
+        // Every time an event is written (all boards), increment the counter to keep track of
+        // number of events. This will be written into the HDF5 file later.
+        // In previous versions, this was done before the writing, causing an event offset of 1.
 
 }

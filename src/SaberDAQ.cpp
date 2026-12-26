@@ -158,6 +158,8 @@ void SaberDAQ::Initialize() {
     for (adc_itr = adcs.begin(); adc_itr != adcs.end(); ++adc_itr) {
 
         string dirname = adc_itr->first;
+        if (dirname == "/module/daq/board*/")
+            continue;   // defaults for all boards, not a board (skipped in Configure() too)
 
         // if board is enabled in the config file, check how it is connected
         bool adc_enabled = cparser->GetBool(dirname + "enable", false);
@@ -191,7 +193,8 @@ void SaberDAQ::Initialize() {
                 }
 
                 value.handle = -1;
-                vme_connection[type] = value;
+                vme_connection[dirname] = value;
+                    // keyed by the board's own directory: each direct board has its own connection
             }
 
             else {
@@ -274,7 +277,7 @@ void SaberDAQ::Configure() {
         rand_trig_period_ms = cparser->GetInt("/module/daq/periodic_trigger/period", &found);
 
         if (!found) {
-            Print("Cannot find sampling period. Using default value (1 ms).\n", ERR);
+            Print("Cannot find sampling period. Using default value (1000 ms).\n", ERR);
             rand_trig_period_ms = 1000;
         }
 
@@ -338,7 +341,16 @@ void SaberDAQ::Configure() {
             if (param.ch_enable_mask > 0x0) {
 
                 string type = cparser->GetString(dirname + "connect_via");
-                citr = vme_connection.find("/module/daq/" + type + "/");
+                if (type == "direct")
+                    citr = vme_connection.find(dirname);
+                else
+                    citr = vme_connection.find("/module/daq/" + type + "/");
+
+                if (citr == vme_connection.end()) {
+                    Print("No VME connection for " + dirname + "\n", ERR);
+                    SetStatus(ERROR);
+                    return;
+                }
 
                 v1720.push_back(CAENV1720((citr->second).handle, param));
 
@@ -471,7 +483,7 @@ void SaberDAQ::StopDAQ() {
 //
 // Waits (with back-off) for a free buffer to come back from the end of the module chain,
 // reads the event of board bd into board slot bd of the buffer, and pushes the buffer to
-// the next module. A failed read sets ERROR, but the buffer is still passed on and counted.
+// the next module. A failed read sets ERROR; the buffer is then kept and the event not counted.
 void SaberDAQ::Event() {
 
     if (GetState() != RUN || event_counter >= total_event_number)
@@ -520,7 +532,9 @@ void SaberDAQ::Event() {
 
             SetStatus(ERROR);
 
-            break;
+            // do not pass on (or count) a partly filled event: give the buffer back to this module
+            PushToBuffer(ctrl->GetIDByName(GetModuleName()), rdo);
+            return;
         }
     }
 

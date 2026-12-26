@@ -78,15 +78,15 @@ bool SaberBoardRawData::Valid() {
     uint32_t a = (buffer[0] >> 28) & 0xf;
     unsigned int e = GetEventSize();
 
-    if (a == 0xa && e == buffer.size() / 4)
+    if (a == 0xa && e == buffer.size())     // event size is in 32-bit words, like the buffer
         return true;
     else
         return false;
 }
 
-// Event size field of header word 0.
+// Event size field of header word 0 (bits 0-27, in 32-bit words).
 unsigned int SaberBoardRawData::GetEventSize() {
-    return buffer[0] & 0x0fff;
+    return buffer[0] & 0x0fffffff;
 }
 
 unsigned int SaberBoardRawData::GetChannelMask() {

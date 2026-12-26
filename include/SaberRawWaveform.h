@@ -25,14 +25,13 @@ public:
     /// Default constructor
     SaberRawWaveform();
 
-    /// Copy constructor. Copies everything except the option field.
+    /// Copy constructor.
     SaberRawWaveform(const SaberRawWaveform& rhs);
 
     /// Destructor
     ~SaberRawWaveform();
 
-    /// Assignment operator. Copies the channel and event information, but not the samples
-    /// or the option field.
+    /// Assignment operator. Copies the samples and the channel and event information.
     SaberRawWaveform& operator=(const SaberRawWaveform& rhs);
 
 
@@ -122,7 +121,7 @@ public:
     int GetMaxIndex() { return std::max_element(cbegin(), cend()) - cbegin(); }
 
     /// Index of the minimum sample.
-    int GetMinIndex() { return std::max_element(cbegin(), cend()) - cbegin(); }
+    int GetMinIndex() { return std::min_element(cbegin(), cend()) - cbegin(); }
 
 private:
 

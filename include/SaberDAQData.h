@@ -32,13 +32,13 @@ public:
     /// board, large enough for one event as configured.
     SaberDAQData(std::vector<CAENV1720Parameter> adc, CAENV1495Parameter trigger);
 
-    /// Copy constructor. Copies only the board data and the trigger parameter.
+    /// Copy constructor.
     SaberDAQData(const SaberDAQData& rhs);
 
     /// Destructor
     ~SaberDAQData() { ; };
 
-    /// Assignment operator. Copies only the board data and the trigger parameter.
+    /// Assignment operator.
     SaberDAQData& operator=(const SaberDAQData& rhs);
 
     /// Function to add raw data of one more board.
@@ -136,11 +136,11 @@ private:
 
     string config;
 
-    uint32_t timestamp;
+    uint32_t timestamp = 0;
 
-    uint32_t random_trigger_period;
+    uint32_t random_trigger_period = 0;
 
-    uint32_t event_index;
+    uint32_t event_index = 0;
 
     string random_trigger_src;
 

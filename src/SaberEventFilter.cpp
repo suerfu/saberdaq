@@ -61,15 +61,15 @@ void SaberEventFilter::Configure() {
         if (addr_prev >= 0) {
             stringstream ss;
             ss << this->GetModuleName() + " configured to reject data to "
-               << ctrl->GetNameByID(addr_nxt) << "\n";
+               << ctrl->GetNameByID(addr_prev) << "\n";
             Print(ss.str(), DETAIL);
         }
         else {
-            Print("invalid next_module. " + nxt + " not registered.\n", ERR);
+            Print("invalid prev_module. " + nxt + " not registered.\n", ERR);
         }
     }
     if (nxt == "") {
-        Print("next address not specified - setting up data loopback.\n", ERR);
+        Print("prev address not specified - setting up data loopback.\n", ERR);
         addr_prev = ctrl->GetIDByName(this->GetModuleName());
     }
 
@@ -88,15 +88,12 @@ void SaberEventFilter::Deconfigure() {
 
     void* rdo = PullFromBuffer();
     while (rdo != 0 && GetState() != ERROR) {
+        SaberDAQData* d = reinterpret_cast<SaberDAQData*>(rdo);
+        if (Pass(d))
+            PushToBuffer(addr_nxt, d);
+        else
+            PushToBuffer(addr_prev, d);
         rdo = PullFromBuffer();
-        if (rdo != 0) {
-            SaberDAQData* d = reinterpret_cast<SaberDAQData*>(rdo);
-            if (Pass(d))
-                PushToBuffer(addr_nxt, d);
-            else
-                PushToBuffer(addr_prev, d);
-            rdo = 0;
-        }
     }
 }
 
@@ -154,8 +151,9 @@ void SaberEventFilter::Run() {
     Print("run ended.\n", DEBUG);
 }
 
-// After the run, keep filtering until the closing header (first word 0xff1234ff) has been
-// forwarded, or the state becomes ERROR.
+// After the run, keep filtering until the end-of-run object has been forwarded (an empty
+// SaberDAQData from SaberDAQ / SaberSimDAQ, or TestDAQ's closing header with first word
+// 0xff1234ff), or the state becomes ERROR.
 void SaberEventFilter::PostRun() {
 
     bool exit_ok = false;
@@ -169,8 +167,9 @@ void SaberEventFilter::PostRun() {
         if (rdo != 0) {
             SaberDAQData* d = reinterpret_cast<SaberDAQData*>(rdo);
             if (d->IsHeader()) {
-                SaberDAQHeader* h = reinterpret_cast<SaberDAQHeader*>(rdo);
-                if (h->GetHeader() == 0xff1234ff) {
+                // SaberDAQData is polymorphic (virtual Write), so dynamic_cast tells them apart
+                SaberDAQHeader* h = dynamic_cast<SaberDAQHeader*>(d);
+                if (h == 0 || h->GetHeader() == 0xff1234ff) {
                     exit_ok = true;
                 }
             }

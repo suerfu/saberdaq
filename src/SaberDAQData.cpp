@@ -31,16 +31,21 @@ SaberDAQData::SaberDAQData(std::vector<CAENV1720Parameter> a, CAENV1495Parameter
     trigger_parameter = b;
 }
 
-// Note: only the board data and the trigger parameter are copied.
 SaberDAQData::SaberDAQData(const SaberDAQData& rhs) {
-    board_data = rhs.board_data;
-    trigger_parameter = rhs.trigger_parameter;
+    *this = rhs;
 }
 
-// Note: only the board data and the trigger parameter are copied.
 SaberDAQData& SaberDAQData::operator=(const SaberDAQData& rhs) {
     board_data = rhs.board_data;
+    adc_parameters = rhs.adc_parameters;
     trigger_parameter = rhs.trigger_parameter;
+
+    comment = rhs.comment;
+    config = rhs.config;
+    timestamp = rhs.timestamp;
+    random_trigger_period = rhs.random_trigger_period;
+    event_index = rhs.event_index;
+    random_trigger_src = rhs.random_trigger_src;
     return *this;
 }
 

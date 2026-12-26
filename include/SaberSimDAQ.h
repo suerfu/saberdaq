@@ -26,7 +26,7 @@
 ///   baseline       = 3980      ADC counts
 ///   noise          = 1.5       RMS noise in ADC counts
 ///   decay_ns       = 250       scintillation decay time
-///   rise_ns        = 15        rise time constant
+///   rise_ns        = 15        rise time constant (must differ from decay_ns)
 ///   polarity       = -1        -1: negative pulses (PMT anode), +1: positive
 ///   peak_amplitude = 600       amplitude of the photo-peak line (ADC counts)
 ///   peak_fraction  = 0.3       fraction of events in the photo peak, the rest is a falling continuum

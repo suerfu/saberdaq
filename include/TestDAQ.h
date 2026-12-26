@@ -63,11 +63,11 @@ protected:
     /// Reads the board parameters, allocates the data buffers and sends the global header.
     void Configure();
 
-    /// Note: polaris calls Deconfigure(), not this function.
-    void UnConfigure();
+    /// Clears the board parameters read by Configure().
+    void Deconfigure();
 
-    /// Note: polaris calls Deinitialize(), not this function.
-    void CleanUp();
+    /// Forgets the connection settings read by Initialize().
+    void Deinitialize();
 
     void StartDAQ();
 

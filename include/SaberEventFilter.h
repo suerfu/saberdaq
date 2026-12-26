@@ -47,7 +47,8 @@ protected:
     /// Filters events until the run ends.
     virtual void Run();
 
-    /// Keeps filtering until the closing header (0xff1234ff) has gone through.
+    /// Keeps filtering until the end-of-run object (empty SaberDAQData, or TestDAQ's closing
+    /// header 0xff1234ff) has gone through.
     void PostRun();
 
 //    void CleanUp(){;}

@@ -16,6 +16,7 @@ SaberRawWaveform::SaberRawWaveform(const SaberRawWaveform& rhs) : Waveform(rhs) 
     sample_interval = rhs.sample_interval;
 
     trig_time_tag = rhs.trig_time_tag;
+    option = rhs.option;
 
     threshold = rhs.threshold;
     txthreshold = rhs.txthreshold;
@@ -31,6 +32,8 @@ SaberRawWaveform::SaberRawWaveform(const SaberRawWaveform& rhs) : Waveform(rhs) 
 SaberRawWaveform::~SaberRawWaveform() {}
 
 SaberRawWaveform& SaberRawWaveform::operator=(const SaberRawWaveform& rhs) {
+    Waveform::operator=(rhs);   // the samples
+
     event_id = rhs.event_id;
 
     board_id = rhs.board_id;
@@ -39,6 +42,7 @@ SaberRawWaveform& SaberRawWaveform::operator=(const SaberRawWaveform& rhs) {
     sample_interval = rhs.sample_interval;
 
     trig_time_tag = rhs.trig_time_tag;
+    option = rhs.option;
 
     threshold = rhs.threshold;
     txthreshold = rhs.txthreshold;
@@ -121,7 +125,7 @@ void SaberRawWaveform::SetTXThreshold(int s) {
 // sample of each crossing pair.
 vector<int> SaberRawWaveform::GetTXThreshold(int level, bool pos_polarity) {
     vector<int> result;
-    for (unsigned int i = 0; i < size() - 1; i++) {
+    for (unsigned int i = 0; i + 1 < size(); i++) {
         if (pos_polarity) {
             if ((*this)[i] < level && (*this)[i + 1] >= level)
                 result.push_back(i + 1);

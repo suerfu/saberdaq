@@ -207,6 +207,13 @@ void TestDAQ::Configure() {
 
     vector<SaberDAQHeader*> header_to_send;
 
+    // next module in the data flow (loop-back to this module if not specified)
+    string next_module = cparser->GetString("/module/" + GetModuleName() + "/next_module");
+    addr_nxt = (next_module != "") ? ctrl->GetIDByName(next_module) : -1;
+    if (addr_nxt < 0) {
+        Print("Next module not specified. Setting up loop-back.\n", INFO);
+        addr_nxt = ctrl->GetIDByName(GetModuleName());
+    }
 
     // **************************************************************
     //                          trigger
@@ -230,9 +237,13 @@ void TestDAQ::Configure() {
         SaberDAQHeader* hdr = new SaberDAQHeader();
         hdr->CopyHeader(p, 4 * param.GetHeaderSize());
         header_to_send.push_back(hdr);
-        delete p;
+        delete [] p;
 
         Print("Trigger configured.\n", DETAIL);
+    }
+    else {
+        // Keep default parameters so that param_trig[0] below is always valid.
+        param_trig.push_back(CAENV1495Parameter());
     }
 
 
@@ -252,7 +263,7 @@ void TestDAQ::Configure() {
         rand_trig_period = cparser->GetInt("/module/daq/periodic_trigger/rate", &found);
 
         if (!found) {
-            Print("Cannot find sampling rate. Using default value (1 Hz).\n", ERR);
+            Print("Cannot find sampling rate. Using default value (1000 us).\n", ERR);
             rand_trig_period = 1000;
         }
 
@@ -301,7 +312,7 @@ void TestDAQ::Configure() {
             hdr->CopyHeader(p, 4 * param.GetHeaderSize());
             header_to_send.push_back(hdr);
 
-            delete p;
+            delete [] p;
         }
     }
 
@@ -358,7 +369,7 @@ void TestDAQ::Configure() {
 
 }
 
-void TestDAQ::UnConfigure() {
+void TestDAQ::Deconfigure() {
 
     DAQSTATE st = GetStatus();
     if (st != CONFIG)
@@ -368,7 +379,7 @@ void TestDAQ::UnConfigure() {
     param_adc.clear();
 }
 
-void TestDAQ::CleanUp() {
+void TestDAQ::Deinitialize() {
 
     Print("TestDAQ cleaning up.\n", DETAIL);
 

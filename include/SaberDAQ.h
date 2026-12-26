@@ -118,7 +118,8 @@ private:
     vector<int32_t> handles;
 
     /// Map for all VME connection types and parameters specified in the config file.
-    /// The string key is the connection's config directory (e.g. "/module/daq/connection0/");
+    /// The string key is the connection's config directory (e.g. "/module/daq/connection0/"),
+    /// or the board's directory (e.g. "/module/daq/board0/") for a board with connect_via = "direct";
     /// the VMEConnection struct contains the connection type, link number and board number.
     std::map< string, VMEConnection > vme_connection;
 
