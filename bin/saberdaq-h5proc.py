@@ -212,7 +212,9 @@ def main():
     # Baseline information
     #
     blFlag = array('i', n_channels * [0])
-    # encodes if baseline finder is successful or not and if noise-like or not
+    # bits [1:0]: baseline finder result (ps.BaselineFlag: 0 good, 1/2 only one side found,
+    # 3 not found); bit 2: FAMR at or below famr_threshold, bit 3: overshoot below the baseline
+    # of overshoot_threshold or more (noise-like); so blFlag < 3 selects good, non-noise events
 
     # Head
     blLen1 = array('f', n_channels * [0.0])
@@ -554,12 +556,15 @@ def main():
                                 # compute FWHM only when the pulse is complete
                                 spulseAWMT[i] = ps.GetAWMT(proc_wfm[sbeg:send])
 
-                    # At this point, the pulse has failed the noise test. Set flags accordingly
+                    # At this point, the pulse has failed the noise test: flag each test it failed,
+                    # bit 3 for too much overshoot and bit 2 for a FAMR at or below the threshold.
+                    # (Earlier versions set the bits of the tests that passed, so an event failing
+                    # both got no flag and passed a blFlag < 3 cut.)
                     #
                     else:
-                        if np.min(proc_wfm) > -overshoot_threshold:
+                        if np.min(proc_wfm) <= -overshoot_threshold:
                             blFlag[i] += (1 << 3)
-                        if rawFAMR[i] > famr_threshold:
+                        if rawFAMR[i] <= famr_threshold:
                             blFlag[i] += (1 << 2)
 
             tree.Fill()
