@@ -72,6 +72,25 @@ int main(int argc, char* argv[]) {
 
     cout << "File Size: " << man->GetFileSize() << endl;
     man->CloseFile();
+    delete man;
+
+    // ===========================================
+    // Regression checks: reopening a file "rw" and opening groups that already exist in it,
+    // CloseGroup with the same name spellings as OpenGroup, and deleting a manager whose file is
+    // still open (it must close and free its groups exactly once).
+    int failures = 0;
+    H5FileManager* rw = new H5FileManager();
+    if (!rw->OpenFile("test.hdf5", "rw")) failures++;
+    if (!rw->OpenGroup("/dir10/dir12")) failures++;             // /dir10 is already in the file
+    if (!rw->AddAttribute("dir10/dir12", "x", 1)) failures++;   // no leading '/'
+    if (!rw->CloseGroup("dir10/dir12/")) failures++;
+    if (rw->CloseGroup("/dir10/dir12")) failures++;             // already closed
+    if (!rw->OpenGroup("")) failures++;                         // root: nothing to create
+    delete rw;                                                  // file still open
+    if (failures) {
+        cout << failures << " regression check(s) failed" << endl;
+        return 1;
+    }
 
     return 0;
 }

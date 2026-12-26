@@ -58,7 +58,7 @@ public:
     // =====================================
 
     /// \return Current size of the open file in bytes, or 0 if no file is open.
-    unsigned int GetFileSize() {
+    hsize_t GetFileSize() {
         if (file_ptr == 0)
             return 0;
         return file_ptr->getFileSize();
@@ -94,12 +94,13 @@ public:
     /// \brief Creates a group and all its missing parent groups, like `mkdir -p`.
     ///
     /// The name is normalised to "/foo/bar" (leading '/' added, trailing '/' removed). Groups already
-    /// known to this manager are not recreated.
-    /// \return false if no file is open.
+    /// known to this manager are not recreated; groups already in the file (e.g. opened "rw") are
+    /// opened instead of created.
+    /// \return false if no file is open or HDF5 fails (the error message is printed).
     bool OpenGroup(string name);
 
     /// \brief Closes a group previously opened by OpenGroup.
-    /// \param name full group path, exactly as stored (i.e. with a leading '/').
+    /// \param name group path, normalised like in OpenGroup.
     /// \return false if the group is not known to this manager.
     bool CloseGroup(const string& name);
 
@@ -153,10 +154,8 @@ public:
         }
 
         // HDF5 wants hsize_t dimensions.
-        hsize_t h5dims[rank];
-        for (unsigned int i = 0; i < rank; i++)
-            h5dims[i] = dims[i];
-        return file_ptr->createDataSet(name.c_str(), type, H5::DataSpace(rank, h5dims));
+        std::vector<hsize_t> h5dims(dims, dims + rank);
+        return file_ptr->createDataSet(name.c_str(), type, H5::DataSpace(rank, h5dims.data()));
     }
 
     /// Opens an existing dataset by full path. Throws an H5 exception if it does not exist.
@@ -217,7 +216,7 @@ private:
     /// \brief Checks whether a group was opened through this manager (not whether it is in the file).
     /// \param name group path; a leading '/' is added if missing.
     bool GroupExist(string name) {
-        if (*name.begin() != '/') {
+        if (name.empty() || *name.begin() != '/') {
             name = "/" + name;
         }
 
@@ -332,8 +331,14 @@ bool H5FileManager::AddAttribute(string app_name, string attr_name, const vector
     if (!file_ptr)
         return false;
 
+    // Groups are stored with a leading '/' (see GroupExist); the root is "" or "/".
+    if (!app_name.empty() && app_name[0] != '/')
+        app_name = "/" + app_name;
+
     void* foo = 0;
         // pointer to object to which attribute is added. Will point to either file, group or dataset.
+    H5::DataSet dset;
+        // dataset opened here if the attribute belongs to a dataset; closed when it goes out of scope.
 
     // First check if the attribute belongs to the file, a group or a dataset.
     // If group, then also check if the group has been created or not.
@@ -350,8 +355,8 @@ bool H5FileManager::AddAttribute(string app_name, string attr_name, const vector
         foo = list_group[app_name];
     }
     else if (DataSetExist(app_name)) {
-        // Opened here, so closed and deleted at the end of this function.
-        foo = new H5::DataSet(this->OpenDataSet(app_name));
+        dset = this->OpenDataSet(app_name);
+        foo = &dset;
     }
     else {
         return false;
@@ -363,18 +368,16 @@ bool H5FileManager::AddAttribute(string app_name, string attr_name, const vector
 
     // Get the dimensions accordingly.
     //
-    hsize_t* dims = 0;
+    std::vector<hsize_t> dims(rank);
     if (rank == 1) {
-        dims = new hsize_t(attr_vec.size());
+        dims[0] = attr_vec.size();
     }
     else {
-        dims = new hsize_t[rank];
         for (int r = 0; r < rank; r++)
             dims[r] = dim[r];
     }
 
-    H5::DataSpace attr_ds = H5::DataSpace(rank, dims);
-    delete dims;
+    H5::DataSpace attr_ds = H5::DataSpace(rank, dims.data());
 
     // Create the actual attribute object by calling the create method from the appropriate base object.
     //
@@ -415,13 +418,6 @@ bool H5FileManager::AddAttribute(string app_name, string attr_name, const vector
     try {
         attr.write(datatype, attr_vec.data());
         attr.close();
-
-        // If attribute belongs to a DataSet, then close it since it is opened in this function.
-        if (!file_attr && !group_attr) {
-            reinterpret_cast<H5::DataSet*>(foo)->close();
-            delete reinterpret_cast<H5::DataSet*>(foo);
-            foo = 0;
-        }
     }
     catch (H5::AttributeIException error) {
         error.printErrorStack();
@@ -468,8 +464,14 @@ bool H5FileManager::AddAttribute(string app_name, string attr_name, const D& att
     if (!file_ptr)
         return false;
 
+    // Groups are stored with a leading '/' (see GroupExist); the root is "" or "/".
+    if (!app_name.empty() && app_name[0] != '/')
+        app_name = "/" + app_name;
+
     void* foo = 0;
         // pointer to object to which attribute is added. Will point to either file, group or dataset.
+    H5::DataSet dset;
+        // dataset opened here if the attribute belongs to a dataset; closed when it goes out of scope.
 
     bool file_attr = false;
     bool group_attr = false;
@@ -483,8 +485,8 @@ bool H5FileManager::AddAttribute(string app_name, string attr_name, const D& att
         foo = list_group[app_name];
     }
     else if (DataSetExist(app_name)) {
-        // Opened here, so closed and deleted at the end of this function.
-        foo = new H5::DataSet(this->OpenDataSet(app_name));
+        dset = this->OpenDataSet(app_name);
+        foo = &dset;
     }
     else {
         return false;
@@ -529,13 +531,6 @@ bool H5FileManager::AddAttribute(string app_name, string attr_name, const D& att
     try {
         attr.write(datatype, &attr_data);
         attr.close();
-
-        // If attribute belongs to a DataSet, then close it since it is opened in this function.
-        if (!file_attr && !group_attr) {
-            reinterpret_cast<H5::DataSet*>(foo)->close();
-            delete reinterpret_cast<H5::DataSet*>(foo);
-            foo = 0;
-        }
     }
     catch (H5::AttributeIException error) {
         error.printErrorStack();

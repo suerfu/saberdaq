@@ -21,21 +21,8 @@ H5FileManager::H5FileManager() {
 
 
 H5FileManager::~H5FileManager() {
-    // If file is still open, close it.
-    if (file_ptr != 0) {
-        std::map<string, H5::Group*>::iterator itr;
-        for (itr = list_group.begin(); itr != list_group.end(); itr++) {
-            H5::Group* foo = itr->second;
-            if (foo != 0) {
-                foo->close();
-                delete foo;
-                foo = 0;
-            }
-        }
-        CloseFile();
-        delete file_ptr;
-        file_ptr = 0;
-    }
+    // If file is still open, close it (CloseFile also closes and deletes the groups).
+    CloseFile();
 }
 
 
@@ -70,6 +57,7 @@ bool H5FileManager::CloseFile() {
         for (map<string, H5::Group*>::iterator itr = list_group.begin(); itr != list_group.end(); itr++) {
             if (itr->second != 0) {
                 itr->second->close();
+                delete itr->second;
             }
         }
         list_group.clear();
@@ -89,11 +77,15 @@ bool H5FileManager::OpenGroup(string name) {
 
     // Check and convert name to standard format: /foo/bar
 
-    if (*(name.end() - 1) == '/')
+    if (!name.empty() && *(name.end() - 1) == '/')
         name.erase(name.end() - 1);
 
-    if (*(name.begin()) != '/')
+    if (name.empty() || *(name.begin()) != '/')
         name = "/" + name;
+
+    // The root group is the file itself (attributes on "/" go to the file).
+    if (name == "/")
+        return true;
 
     // Walk the path one component at a time ("/foo", then "/foo/bar", ...) and create each group
     // that this manager has not created yet, so that parents exist before their children.
@@ -105,7 +97,17 @@ bool H5FileManager::OpenGroup(string name) {
 
         std::map<string, Group*>::iterator itr = list_group.find(gname);
         if (itr == list_group.end()) {
-            list_group[gname] = new Group(file_ptr->createGroup(gname.c_str()));
+            // The group may already be in the file (file opened "rw"): open it instead of creating it.
+            try {
+                if (file_ptr->nameExists(gname))
+                    list_group[gname] = new Group(file_ptr->openGroup(gname.c_str()));
+                else
+                    list_group[gname] = new Group(file_ptr->createGroup(gname.c_str()));
+            }
+            catch (H5::Exception& err) {
+                std::cout << "Error: " << err.getCDetailMsg() << std::endl;
+                return false;
+            }
         }
     } while (pos != std::string::npos);
 
@@ -113,12 +115,20 @@ bool H5FileManager::OpenGroup(string name) {
 }
 
 
-bool H5FileManager::CloseGroup(const string& name) {
+bool H5FileManager::CloseGroup(const string& gname) {
 
-    if (list_group.find(name) != list_group.end()) {
-        list_group[name]->close();
-        delete list_group[name];
-        list_group[name] = 0;
+    // Same normalisation as OpenGroup: groups are stored as "/foo/bar".
+    string name = gname;
+    if (!name.empty() && *(name.end() - 1) == '/')
+        name.erase(name.end() - 1);
+    if (name.empty() || *(name.begin()) != '/')
+        name = "/" + name;
+
+    std::map<string, H5::Group*>::iterator itr = list_group.find(name);
+    if (itr != list_group.end()) {
+        itr->second->close();
+        delete itr->second;
+        list_group.erase(itr);
         return true;
     }
     return false;
