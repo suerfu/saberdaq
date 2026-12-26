@@ -44,6 +44,15 @@ void SaberRawRecorder::Configure(){
     //
     SaberDAQData* data = reinterpret_cast<SaberDAQData*>(rdo);
 
+    // the raw format can only describe V1720 boards
+    //
+    if( !data->GetCosmoZParameters().empty() ){
+        Print( "The raw format does not support Cosmo-Z boards. Use SaberHDF5Recorder.\n", ERR);
+        PushToBuffer( addr_nxt, rdo);
+        SetStatus( ERROR );
+        return;
+    }
+
     // compute total header size
     //
     CAENV1495Parameter trigger_param = data->GetTriggerParameter();

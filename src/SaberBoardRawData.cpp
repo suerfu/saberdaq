@@ -11,11 +11,15 @@ SaberBoardRawData::~SaberBoardRawData(){;}
 
 SaberBoardRawData::SaberBoardRawData( const SaberBoardRawData& rhs){
     buffer = rhs.buffer;
+    sample_mask = rhs.sample_mask;
+    extra = rhs.extra;
 }
 
 
 SaberBoardRawData& SaberBoardRawData::operator = ( const SaberBoardRawData& rhs){
     buffer = rhs.buffer;
+    sample_mask = rhs.sample_mask;
+    extra = rhs.extra;
     return *this;
 }
 
@@ -58,10 +62,10 @@ int SaberBoardRawData::operator[]( int n){
         return -1;
     int j = n%2;
     if( j==0 ){
-        return ( buffer[4+i] & 0xfff);
+        return ( buffer[4+i] & sample_mask);
     }
     else{
-        return ( (buffer[4+i]>>16) & 0xfff);
+        return ( (buffer[4+i]>>16) & sample_mask);
     }
 }
 
@@ -72,10 +76,10 @@ int SaberBoardRawData::operator[]( int n) const{
         return -1;
     int j = n%2;
     if( j==0 ){
-        return ( buffer[4+i] & 0xfff);
+        return ( buffer[4+i] & sample_mask);
     }
     else{
-        return ( (buffer[4+i]>>16) & 0xfff);
+        return ( (buffer[4+i]>>16) & sample_mask);
     }
 }
 

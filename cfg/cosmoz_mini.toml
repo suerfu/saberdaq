@@ -1,0 +1,132 @@
+# =========================================================================================
+#  saberdaq configuration template: Cosmo-Z Mini (4 channels, 14 bit, 125 MS/s)
+# =========================================================================================
+#
+#      cp cfg/cosmoz_mini.toml cfg/my_setup.toml
+#      polaris --cfg cfg/my_setup.toml --output run.hdf5 -t 600
+#
+#  Every parameter of the CosmoZDAQ module is listed with its meaning; see "Cosmo-Z Mini" in
+#  README.md for the installation of the agent program on the board. The commandline options and
+#  the module chain are explained in cfg/v1720.toml. cfg/cosmoz_sim.toml runs without hardware.
+
+[module.daq]
+    lib = "./lib/libsaberdaq.so"
+    fcn = "CosmoZDAQ"
+    enable = true
+    next_module = "recorder"
+
+    # One module reads one board, always named board0.
+    [module.daq.board0]
+        enable = true
+
+        # ---- connection -------------------------------------------------------------------
+        driver = "agent"            # "agent":   cosmoz/cszagent.cpp runs on the board (fast)
+                                    # "console": uses /cosmoz.elf only, nothing to install, but slow
+        connect_via = "tcp"         # "tcp":     cszagent started as a server (agent only)
+                                    # "ssh":     through ssh, needs a key without passphrase prompt
+                                    # "serial":  USB-UART (micro USB); about 10 kB/s
+                                    # "local":   polaris runs on the board itself
+        host = "cszmini"            # name or IP address (tcp, ssh); wired and wireless LAN alike
+        port = 1070                 # port of cszagent
+        ssh_user = "root"           # the board's API needs root
+        ssh_port = 22
+        # ssh_key = "/home/me/.ssh/id_cosmoz"
+        serial_device = "/dev/ttyUSB0"
+        serial_baud = 115200
+        agent_path = "/home/share/cszagent"     # on the board (ssh, serial, local)
+        console_path = "/cosmoz.elf"            # on the board
+        data_dir = "/home/share/data"           # where /cosmoz.elf stores files (console, event mode)
+
+        # ---- acquisition ------------------------------------------------------------------
+        mode = "scope"              # "scope": all enabled channels simultaneously on the global trigger
+                                    # "event": each channel on its own trigger; many events per
+                                    #          transfer, with pulse height, area and pedestal. Dead
+                                    #          for about one record after each event, and during
+                                    #          the transfer after each batch
+        sampling_rate_mhz = 125     # 1 2 4 5 8 10 16 20 25 40 50 80 100 125
+        pre_trigger_window_us = 1   # at most 255 samples (2 us at 125 MHz)
+        post_trigger_window_us = 4  # event mode: at most 998 samples in total (8010 with the FPGA option)
+
+        # scope mode
+        trigger_timeout_ms = 500    # re-arm after this time without trigger (1-3000)
+        sequence = 1                # waveforms recorded per transfer. >1 reduces dead time, but only the
+                                    # first one has a time stamp, and an incomplete sequence is lost
+                                    # at the timeout: use it for high trigger rates only
+        # event mode
+        event_batch_s = 1           # seconds of data per transfer (1-3)
+        coincidence_window_ns = 100 # channels triggered within this time are stored as one event
+
+        # ---- trigger ----------------------------------------------------------------------
+        trigger = "normal"          # "auto": no trigger, one waveform every auto_period_ms (scope mode;
+        auto_period_ms = 100        #         for baseline and noise runs)
+        trigger_logic = "or"        # "or" / "and" of the channel triggers (global trigger)
+        external_trigger1 = "off"   # digital inputs 1-4: "off", "rise", "fall", "high"
+        external_trigger2 = "off"
+        external_trigger3 = "off"
+        external_trigger4 = "off"
+        # trigger_over_threshold = false    # pulse polarity noted in the file for the analysis;
+                                            # by default derived from the first channel trigger
+
+        monitor_interval_s = 60     # log FPGA temperature and trigger rates; 0: never
+
+        # Any other /cosmoz.elf command, sent after the settings above. The agent accepts adc, dac,
+        # fpgav, getstat, histogram, pretrig, trig and xadc.
+        # setup_commands = [ "adc test off" ]
+
+        # ---- channels ---------------------------------------------------------------------
+        # channel0-channel3 are the inputs CH1-CH4. "channel*" sets defaults for all of them.
+        # trigger_type: "off"
+        #     "rise" / "fall"    crossing the threshold upwards / downwards
+        #     "upper" / "lower"  while above / below the threshold
+        #     "cross"            crossing in either direction
+        #     "discri"           threshold is the distance below the pedestal (needs the FPGA's
+        #                        radiation measurement option)
+        #     "linkage"          follows the triggers of the other channels and external inputs
+        # Inputs are +-0.5 V: 0 V is 8192, one ADC count 61 uV.
+        [module.daq.board0."channel*"]
+            enable = false
+            trigger_type = "off"
+
+        [module.daq.board0.channel0]
+            enable = true
+            label = "NaI-anode"
+            trigger_type = "fall"
+            threshold = 8000            # ADC counts (0-16383), or threshold_volt = -0.012
+            # event_on_global_trigger = false   # event mode: record on the global trigger
+
+        [module.daq.board0.channel1]
+            enable = false
+            label = "NoiseMonitor"
+
+        # ---- DAC outputs (function generator) -----------------------------------------------
+        # Switched off again at the end of the run. |amplitude| + |offset| <= 0.5 V.
+        [module.daq.board0.dac1]
+            enable = false
+            func = "sin"                # sin squ ramp saw pulse dc noise
+            freq_hz = 1e6
+            amplitude_v = 0.1           # output swings by +- this value
+            offset_v = 0.0
+            duty_percent = 50           # pulse
+            load_ohm = 50               # 0: high impedance
+
+        [module.daq.board0.dac2]
+            enable = false
+
+[module.recorder]
+    lib = "./lib/libsaberdaq.so"
+    fcn = "SaberHDF5Recorder"
+    enable = true
+    next_module = "graphics"
+
+[module.graphics]
+    lib = "./lib/libsaberdaq.so"
+    fcn = "SaberGraphics"
+    enable = true
+    next_module = "daq"
+    port = 6510
+    bind = "127.0.0.1"          # "0.0.0.0" to allow viewers on other computers
+    update_interval = 0.2       # seconds between events sent to the viewers
+
+# Sections outside [module] are stored in the HDF5 file as groups.
+[setup]
+    location = ""

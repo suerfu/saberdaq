@@ -110,6 +110,21 @@ class TestStream(unittest.TestCase):
             a.close()
             b.close()
 
+    def test_cosmoz_board(self):
+        boards = [{"index": 0, "channels": [0, 1], "samples": 4, "adc_bits": 14, "sampling_period_ns": 8.0,
+                   "thresholds": [8000, None], "recorded_mask": 2, "valid_samples": [0, 3], "time_tag_ns": 10}]
+        a, b = socket.socketpair()
+        try:
+            a.sendall(message(boards, [np.array([[0, 0, 0, 0], [16383, 8192, 5000, 0]])]))
+            ev = decode(*read_message(b))
+        finally:
+            a.close()
+            b.close()
+        self.assertEqual(ev.keys(), [(0, 1)])               # channel 0 did not fire
+        w = ev.get(0, 1)
+        np.testing.assert_array_equal(w.samples, [16383, 8192, 5000])
+        self.assertEqual((w.sampling_ns, w.adc_bits, w.threshold), (8.0, 14, None))
+
     def test_live_client(self):
         srv = socket.socket()
         srv.bind(("127.0.0.1", 0))
@@ -171,6 +186,39 @@ class TestH5(unittest.TestCase):
             self.assertEqual(h[1].get(0, 2).samples[0], 3990)
             with self.assertRaises(IndexError):
                 h[2]
+            h.close()
+
+
+    def test_read_cosmoz(self):
+        try:
+            import h5py
+        except ImportError:
+            self.skipTest("h5py not installed")
+        from saberview.h5file import H5EventFile
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "c.hdf5")
+            with h5py.File(path, "w") as f:
+                g = f.create_group("adc_0")
+                g.attrs["channel_index"] = np.array([0, 3], dtype=np.uint32)
+                g.attrs["channel_threshold"] = np.array([8000, 150], dtype=np.uint32)
+                g.attrs["channel_trigger_type"] = np.array([b"fall", b"discri"])
+                g.attrs["board_sampling_rate"] = 125e6
+                g.attrs["board_adc_bits"] = 14
+                g.attrs["board_time_tag_rate"] = 100e6
+                for k, mask in enumerate((0b1001, 0b1000)):
+                    ds = g.create_dataset(f"event_{k}", data=np.array([[8192, 16383, 0], [9000, 9001, 9002]], np.uint16))
+                    ds.attrs["channel_mask"] = np.uint32(mask)
+                    ds.attrs["valid_samples"] = np.array([2, 3], dtype=np.uint32)
+                    ds.attrs["trigger_time_tag"] = np.uint32(5)
+                    ds.attrs["trigger_time"] = np.uint64((1 << 40) + 5)
+            h = H5EventFile(path)
+            w = h[0].get(0, 0)
+            np.testing.assert_array_equal(w.samples, [8192, 16383])
+            self.assertEqual((w.sampling_ns, w.adc_bits, w.threshold), (8.0, 14, 8000))
+            self.assertIsNone(h[0].get(0, 3).threshold)     # relative to the pedestal
+            self.assertEqual(h[0].boards[0]["trigger_time_tag"], (1 << 40) + 5)
+            self.assertEqual(h[0].boards[0]["time_tag_ns"], 10)
+            self.assertEqual(h[1].keys(), [(0, 3)])
             h.close()
 
 

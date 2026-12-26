@@ -46,3 +46,6 @@ build
 
 # Python
 __pycache__/
+
+# Cosmo-Z agent simulator, built into lib/
+lib/cszagent-sim

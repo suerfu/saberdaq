@@ -261,14 +261,19 @@ void SaberHDF5Recorder::ConfigureOutput( SaberDAQData* data ){
 
     vector<CAENV1720Parameter> adcparam = data->GetADCParameters();
     
-    nb_adc_board = adcparam.size() ;
+    const vector<CosmoZParameter>& cszparam = data->GetCosmoZParameters();
 
-    h5man->AddAttribute( "/", "nb_adc_board", (uint32_t) adcparam.size() );
+    nb_adc_board = adcparam.size() + cszparam.size();
+
+    h5man->AddAttribute( "/", "nb_adc_board", (uint32_t) nb_adc_board );
 
     for( unsigned int i=0; i<adcparam.size(); i++){
         adcparam[i].SetBoardIndex( i );
         adcparam[i].ExportHDF5( h5man );
     }
+
+    for( unsigned int i=0; i<cszparam.size(); i++)
+        cszparam[i].ExportHDF5( h5man, adcparam.size()+i );
     
 
     // ******************************
@@ -361,13 +366,27 @@ void SaberHDF5Recorder::WriteToOutput( SaberDAQData* data){
         uint32_t option = (*data)[i].GetOptionField();
         uint32_t timestamp = data->GetTimeStamp();
         uint64_t index = evt_counter;
-        uint64_t eventID = (*data)[i].GetEventID();
+        const SaberBoardExtraData& extra = (*data)[i].GetExtraData();
+        uint64_t eventID = extra.valid ? extra.event_counter : (*data)[i].GetEventID();
         
         h5man->AddAttribute( evtname.str(), "index", index);
         h5man->AddAttribute( evtname.str(), "counter", eventID);
         h5man->AddAttribute( evtname.str(), "trigger_time_tag", ttt);
         h5man->AddAttribute( evtname.str(), "option", option);
         h5man->AddAttribute( evtname.str(), "timestamp", timestamp);
+
+        if( extra.valid ){
+            h5man->AddAttribute( evtname.str(), "channel_mask", extra.channel_mask);
+            h5man->AddAttribute( evtname.str(), "valid_samples", extra.valid_samples);
+            if( extra.time_valid )
+                h5man->AddAttribute( evtname.str(), "trigger_time", extra.time_tag);
+            if( extra.pulse_info ){
+                h5man->AddAttribute( evtname.str(), "pulse_height", extra.pulse_height);
+                h5man->AddAttribute( evtname.str(), "pulse_area", extra.pulse_area);
+                h5man->AddAttribute( evtname.str(), "pedestal", extra.pedestal);
+                h5man->AddAttribute( evtname.str(), "trigger_length", extra.trigger_length);
+            }
+        }
 
 
         evt_counter++;

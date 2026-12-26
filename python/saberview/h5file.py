@@ -2,7 +2,8 @@
 
 Each ADC board is a group /adc_N with its configuration as attributes; its events are
 datasets event_K holding a uint16 [channel][sample] matrix of the enabled channels, with
-attributes index, counter, trigger_time_tag and timestamp.
+attributes index, counter, trigger_time_tag and timestamp. Cosmo-Z events also have channel_mask:
+channels that did not fire in event mode are left out of the Event.
 
 Event number k of the file is the k-th event of every board (datasets sorted by K).
 """
@@ -49,6 +50,9 @@ class H5EventFile:
             thresholds = [int(t) for t in np.atleast_1d(a["channel_threshold"])] if "channel_threshold" in a else []
             rate = float(_attr(a, "board_sampling_rate", 250e6))
             pol = _attr(a, "trigger_polarity")
+            if "channel_trigger_type" in a:     # these thresholds are not absolute ADC values
+                types = [_text(t) for t in np.atleast_1d(a["channel_trigger_type"])]
+                thresholds = [None if t in ("off", "linkage", "discri") else v for t, v in zip(types, thresholds)]
             self.boards.append({
                 "index": int(name.split("_")[1]),
                 "group": g,
@@ -58,6 +62,8 @@ class H5EventFile:
                 "thresholds": thresholds,
                 "sampling_ns": 1e9 / rate if rate > 0 else 4.0,
                 "pre_trigger": int(_attr(a, "nb_pre_trigger_sample")) if "nb_pre_trigger_sample" in a else None,
+                "time_tag_ns": 1e9 / float(_attr(a, "board_time_tag_rate", 125e6)),
+                "adc_bits": int(_attr(a, "board_adc_bits", 12)),
                 "polarity": polarity_from_trigger(None if pol is None else int(pol)),
             })
         if not self.boards:
@@ -87,22 +93,30 @@ class H5EventFile:
         waveforms, boards, timestamp = [], {}, None
         for b in self.boards:
             ds = b["group"][b["events"][k]]
-            data = np.asarray(ds[()]).astype(np.int32) & 0x0FFF
+            data = np.asarray(ds[()]).astype(np.int32) & ((1 << b["adc_bits"]) - 1)
             data = np.atleast_2d(data)
             channels = b["channels"] or list(range(data.shape[0]))
+            recorded = _attr(ds.attrs, "channel_mask")
+            valid = np.atleast_1d(ds.attrs["valid_samples"]) if "valid_samples" in ds.attrs else None
             for row, ch in enumerate(channels[:data.shape[0]]):
+                if recorded is not None and not int(recorded) >> ch & 1:
+                    continue
                 label = b["labels"][row] if row < len(b["labels"]) else ""
                 thr = b["thresholds"][row] if row < len(b["thresholds"]) else None
-                waveforms.append(Waveform(board=b["index"], channel=ch, samples=data[row], label=label,
+                waveforms.append(Waveform(board=b["index"], channel=ch,
+                                          samples=data[row] if valid is None else data[row][:int(valid[row])], label=label,
                                           sampling_ns=b["sampling_ns"], pre_trigger=b["pre_trigger"],
-                                          polarity=b["polarity"], threshold=thr))
+                                          polarity=b["polarity"], threshold=thr, adc_bits=b["adc_bits"]))
             a = ds.attrs
             boards[b["index"]] = {
                 "dataset": ds.name,
                 "index": _attr(a, "index"),
                 "counter": _attr(a, "counter"),
                 "trigger_time_tag": _attr(a, "trigger_time_tag"),
+                "time_tag_ns": b["time_tag_ns"],
             }
+            if recorded is not None:        # Cosmo-Z: 48-bit time, absent if the board gave none
+                boards[b["index"]]["trigger_time_tag"] = _attr(a, "trigger_time")
             if timestamp is None and "timestamp" in a:
                 timestamp = int(_attr(a, "timestamp"))
         return Event(index=k, waveforms=waveforms, timestamp=timestamp, boards=boards)

@@ -2,7 +2,7 @@
 
 *saberdaq* is a Linux library to be used with *polaris* program. The *saberdaq* module is loaded by the *polaris* executable at runtime and is designed to provide DAQ functionalities related to configuring and reading data from CAEN analog-to-digital converter (ADC) cards and FPGA programmable logic boards and storing them in either raw or HDF5 binary format. 
 
-*saberdaq* was originally developed as the DAQ program of the *SABRE* NaI(Tl) dark matter experiment. Currently, *saberdaq* runs only on Linux operating system and has hardware implementations of *V1720* and *V1495* only.
+*saberdaq* was originally developed as the DAQ program of the *SABRE* NaI(Tl) dark matter experiment. Currently, *saberdaq* runs only on Linux operating system and has hardware implementations of CAEN *V1720* and *V1495*, and of the Tokushu Denshi Kairo [*Cosmo-Z Mini*](https://www.cosmoz.jp/cszmini.html) (see [below](#cosmo-z-mini)).
 
 NOTE: if this program is used in your experiment, please also cite the following work: [Suerfu, B., 2018. Polaris: a general-purpose, modular data acquisition framework. Journal of Instrumentation, 13(12), p.T12004](https://iopscience.iop.org/article/10.1088/1748-0221/13/12/T12004).
 
@@ -208,6 +208,62 @@ polaris --cfg cfg/sim_gui.toml --output sim.hdf5 -e 1000
 The pulse shape and rate are set in `[module.daq.simulation]` (rate, baseline, noise,
 decay_ns, rise_ns, polarity, peak_amplitude, peak_fraction, seed).
 
+# Cosmo-Z Mini
+
+The `CosmoZDAQ` module reads a Cosmo-Z Mini (4 channels, 14 bit, 125 MS/s). It replaces `SaberDAQ`
+in the module chain; the HDF5 recorder, the monitor, the viewer and the FFT work as with the V1720
+(the raw recorder does not). `cfg/cosmoz_mini.toml` lists all settings with explanations.
+
+```
+cp cfg/cosmoz_mini.toml cfg/my_setup.toml          # then edit host, channels, triggers, ...
+polaris --cfg cfg/my_setup.toml --output run.hdf5 -e 10000
+```
+
+## Connection
+
+| `driver`    | `connect_via` | Path | Notes |
+|-------------|---------------|------|-------|
+| `"agent"`   | `"tcp"`       | wired or wireless LAN | recommended; start `cszagent` on the board first |
+| `"agent"`   | `"ssh"`       | LAN  | starts `cszagent` itself; encrypted, slower; needs an ssh key |
+| `"agent"`   | `"serial"`    | USB-UART | about 10 kB/s |
+| `"agent"`   | `"local"`     | -    | polaris runs on the board |
+| `"console"` | `"ssh"`, `"serial"`, `"local"` | as above | nothing to install; a few events/s at best, scope mode without time stamps |
+
+The `agent` driver needs the small program `cosmoz/cszagent.cpp` on the board. It uses the vendor's
+C library, which is in `/home/share` of the board, and is compiled there:
+
+```
+scp cosmoz/cszagent.cpp include/CosmoZProtocol.h root@cszmini:/home/share/
+ssh root@cszmini
+cd /home/share
+g++ -O2 -std=c++11 cszagent.cpp libcszapi.a -o cszagent
+./cszagent                      # TCP port 1070; add it to /home/share/setup to start it at boot
+```
+
+`cszagent` has no password: use the TCP server on a private network only, or start it with
+`--bind 127.0.0.1` and connect through an ssh tunnel. The vendor's own network server
+(`cszserver`, port 1069) is not used because its protocol is not published.
+
+## Acquisition modes
+
+- `mode = "scope"`: all enabled channels are recorded simultaneously on the global trigger (AND/OR
+  of the channel triggers and the external inputs), or periodically with `trigger = "auto"`.
+- `mode = "event"`: every channel is recorded on its own trigger, or that of another channel with
+  `trigger_type = "linkage"`. The board collects events for `event_batch_s` seconds and adds pulse
+  height, area and pedestal. Channels within `coincidence_window_ns` are merged into one event.
+
+The DAC outputs can be set with `[module.daq.board0.dac1]`, and any other command of `/cosmoz.elf` can
+be sent with `setup_commands`. Not supported: the high-rate (no waveform) mode, the FFT, MCA and
+lock-in functions of the FPGA, and GPS time.
+
+## Without hardware
+
+```
+polaris --cfg cfg/cosmoz_sim.toml --output sim.hdf5 -e 1000
+```
+
+This runs `lib/cszagent-sim`, the same agent compiled with a simulated vendor library.
+
 # Format of output HDF5 file
 
 In the output HDF5 file, each ADC board will correspond to one group. For CAEN V1720 ADC board, each board (group) will have a number of enabled channels
@@ -281,6 +337,29 @@ Actual events are under each ADC board group (/adc_0, /adc_1, ...), and accessed
 * counter : [uint64] event ID/counter obtained from the ADC board, includes missing trigger
 * trigger_time_tag : [uint32] time tag when trigger condition is met. It is counted with nb of trigger clock cycles (125 MHz for CAEN V1720).
 * timestamp : [uint32] Linux timestamp in second obtained from the PC when the data is read out
+
+## Differences for Cosmo-Z Mini
+
+Attributes that the two boards have in common keep their names. `channel_index` 0-3 are the inputs
+CH1-CH4. Samples are 14-bit: 0 V is 8192, full scale is ±0.5 V.
+
+Board attributes (`/adc_0`):
+* board_model : "COSMOZ_MINI"; board_run_mode : "SCOPE" or "EVENT"
+* board_address, board_connection, board_fw_version : [string] host, driver/connection, FPGA version
+* board_sampling_rate : [float] in Hz, as configured
+* board_adc_bits : [uint32] 14 (absent for the V1720, which has 12)
+* board_time_tag_rate : [float] 100 MHz, unit of the time tags
+* trigger_logic : "OR" or "AND"; trigger_ext_type : [array of string] types of external triggers 1-4
+* channel_trigger_type : [array of string]; for "discri", channel_threshold is the distance from the pedestal
+
+Event attributes, in addition to those above (arrays have one entry per enabled channel):
+* trigger_time : [uint64] 48-bit time in units of 10 ns since the FPGA was started; `trigger_time_tag`
+  has its lower 32 bits, which wrap around every 43 s. Absent if the board gave no time (console
+  driver in scope mode, all but the first waveform of a `sequence`). In event mode it is the start
+  of the record.
+* channel_mask : [uint32] channels recorded in this event; the rows of the others are 0
+* valid_samples : [array of uint32] samples received; the rest of the row is 0
+* pulse_height, pulse_area, pedestal, trigger_length : [arrays of uint32] event mode only, computed by the FPGA
 
 ## Trigger Board Level
 

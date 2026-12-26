@@ -13,7 +13,7 @@ from typing import Optional
 
 import numpy as np
 
-ADC_MAX = 4095      # 12-bit digitizer
+ADC_MAX = 4095      # 12-bit digitizer (default)
 
 
 @dataclass
@@ -68,12 +68,13 @@ def _crossing(x, y0, y1, level):
 
 def analyze(samples, sampling_ns: float = 4.0, pre_trigger: Optional[int] = None,
             polarity: Optional[int] = None, nsigma: float = 5.0, min_threshold: float = 3.0,
-            smooth: int = 8) -> PulseInfo:
+            smooth: int = 8, adc_max: int = ADC_MAX) -> PulseInfo:
     """Analyzes one waveform.
 
     pre_trigger:  samples before the trigger; the baseline uses the samples before it
                   (otherwise the first 10% of the waveform).
     polarity:     -1 for negative pulses, +1 for positive; None detects it from the data.
+    adc_max:      full scale of the ADC, for the saturation flag.
     nsigma:       a pulse is found if its peak is above max(nsigma*rms, min_threshold).
     The pulse region extends from the peak in both directions until the signal, smoothed over
     `smooth` samples, is back at the baseline noise level (1 rms), so that the slow tail of a
@@ -152,6 +153,6 @@ def analyze(samples, sampling_ns: float = 4.0, pre_trigger: Optional[int] = None
         amplitude=amplitude, peak_time=ipeak * dt, found=found, threshold=threshold,
         start=start, end=end, integral=integral, total_integral=total_integral,
         rise_time=rise, fall_time=fall, mean_time=mean_time,
-        saturated=bool(np.any(raw <= 0) or np.any(raw >= ADC_MAX)),
+        saturated=bool(np.any(raw <= 0) or np.any(raw >= adc_max)),
         signal=signal, cumulative=cumulative,
     )

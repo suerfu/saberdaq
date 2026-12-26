@@ -32,12 +32,14 @@ SaberDAQData::SaberDAQData( std::vector<CAENV1720Parameter> a, CAENV1495Paramete
 SaberDAQData::SaberDAQData( const SaberDAQData& rhs){
     board_data = rhs.board_data;
     trigger_parameter = rhs.trigger_parameter;
+    cosmoz_parameters = rhs.cosmoz_parameters;
 }
 
 
 SaberDAQData& SaberDAQData::operator=(const SaberDAQData& rhs){
     board_data = rhs.board_data;
     trigger_parameter = rhs.trigger_parameter;
+    cosmoz_parameters = rhs.cosmoz_parameters;
     return *this;
 }
 
@@ -58,6 +60,14 @@ void SaberDAQData::AddTriggerParameter( const CAENV1495Parameter& a){
 //
 void SaberDAQData::AddADCParameter( const CAENV1720Parameter& a){
     adc_parameters.push_back( a );
+}
+
+
+void SaberDAQData::AddCosmoZBoard( const CosmoZParameter& a){
+    cosmoz_parameters.push_back( a );
+    board_data.push_back( SaberBoardRawData() );
+    board_data.back().AllocateBuffer( a.GetTotalSizeInByte() );
+    board_data.back().SetADCBits( CosmoZParameter::ADC_BITS );
 }
 
 

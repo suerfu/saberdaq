@@ -315,6 +315,8 @@ void SaberGraphics::Publish( SaberDAQData* data ){
 std::string SaberGraphics::Encode( SaberDAQData* data ){
 
     std::vector<CAENV1720Parameter> adc = data->GetADCParameters();
+    const std::vector<CosmoZParameter>& csz = data->GetCosmoZParameters();
+        // the data hold either V1720 or Cosmo-Z boards
 
     std::ostringstream hdr;
     std::string payload;
@@ -345,6 +347,19 @@ std::string SaberGraphics::Encode( SaberDAQData* data ){
             hdr << ",\"pre_trigger_samples\":" << adc[b].pre_trig_sample
                 << ",\"trigger_over_threshold\":" << ( adc[b].trig_over_threshold ? "true" : "false" );
         }
+        else if( b<csz.size() ){
+            hdr << ",\"pre_trigger_samples\":" << csz[b].pre_trig_sample
+                << ",\"trigger_over_threshold\":" << ( csz[b].trig_over_threshold ? "true" : "false" )
+                << ",\"sampling_period_ns\":" << 1000./csz[b].sampling_mhz
+                << ",\"adc_bits\":" << CosmoZParameter::ADC_BITS
+                << ",\"time_tag_ns\":" << 1e9/CosmoZParameter::TIME_UNIT_HZ
+                << ",\"recorded_mask\":" << raw.GetExtraData().channel_mask
+                << ",\"valid_samples\":[";
+            const std::vector<uint32_t>& valid = raw.GetExtraData().valid_samples;
+            for( size_t i=0; i<valid.size(); i++ )
+                hdr << ( i>0 ? "," : "" ) << valid[i];
+            hdr << "]";
+        }
 
         std::ostringstream channels, labels, thresholds;
         bool first = true;
@@ -354,6 +369,15 @@ std::string SaberGraphics::Encode( SaberDAQData* data ){
             if( !first ){ channels << ","; labels << ","; thresholds << ","; }
             first = false;
             channels << ch;
+            if( b<csz.size() && ch<CosmoZParameter::NCHANNEL ){
+                const CosmoZChannelParameter& c = csz[b].channel[ch];
+                labels << JsonString( c.label );
+                if( c.AbsoluteThreshold() )
+                    thresholds << c.threshold;
+                else
+                    thresholds << "null";
+                continue;
+            }
             labels << JsonString( b<adc.size() ? adc[b].channel_param[ch].label : "" );
             thresholds << ( b<adc.size() ? adc[b].channel_param[ch].threshold : 0 );
         }

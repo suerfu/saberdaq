@@ -75,6 +75,19 @@ set_target_properties(saberdaq PROPERTIES
 #------- tests --------------------------------------------------------------------
 
 if(SABERDAQ_BUILD_TESTS)
+    # Cosmo-Z board agent built against a simulated vendor API (cosmoz/sim), used by the tests
+    # and by cfg/cosmoz_sim.toml. The real agent is compiled on the board, see README.md.
+    add_executable(cszagent-sim cosmoz/cszagent.cpp)
+    target_include_directories(cszagent-sim PRIVATE cosmoz/sim include)
+    set_target_properties(cszagent-sim PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${SABERDAQ_LIB_DIR})
+
+    add_executable(test_cosmoz test/test_cosmoz.cpp)
+    target_link_libraries(test_cosmoz PRIVATE saberdaq)
+    foreach(case parser agent console serial config)
+        add_test(NAME cosmoz_${case} COMMAND test_cosmoz ${case}
+                 $<TARGET_FILE:cszagent-sim> ${PROJECT_SOURCE_DIR}/cosmoz/sim/fake_cosmoz_elf.py)
+    endforeach()
+
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_FOUND)
         add_test(NAME saberview COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/python/test_saberview.py)

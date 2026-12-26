@@ -5,8 +5,9 @@ Wire format of one event (integers little-endian):
     b"SBEV" | uint32 header length | JSON header | samples
 
 The JSON header lists the boards in order. For each board the samples follow as a uint16
-matrix [channel][sample] of its enabled channels (12-bit ADC values in the low bits, the
-same bytes SaberHDF5Recorder writes to the HDF5 files).
+matrix [channel][sample] of its enabled channels (ADC values in the low bits, the same bytes
+SaberHDF5Recorder writes to the HDF5 files). Boards other than the V1720 state their
+sampling_period_ns and adc_bits, and in recorded_mask the channels present in this event.
 """
 
 import collections
@@ -59,14 +60,20 @@ def decode(header, payload):
         chans, ns = b.get("channels", []), int(b.get("samples", 0))
         labels = b.get("labels") or [""] * len(chans)
         thresholds = b.get("thresholds") or [None] * len(chans)
-        matrix = data[offset:offset + len(chans) * ns].reshape(len(chans), ns) & 0x0FFF
+        bits = int(b.get("adc_bits", 12))
+        recorded = b.get("recorded_mask")
+        matrix = data[offset:offset + len(chans) * ns].reshape(len(chans), ns) & ((1 << bits) - 1)
         offset += len(chans) * ns
         pol = polarity_from_trigger(b.get("trigger_over_threshold"))
         for k, ch in enumerate(chans):
-            waveforms.append(Waveform(board=b["index"], channel=int(ch), samples=matrix[k].astype(np.int32),
-                                      label=labels[k], sampling_ns=dt, pre_trigger=b.get("pre_trigger_samples"),
-                                      polarity=pol, threshold=thresholds[k]))
-        boards[b["index"]] = {key: b.get(key) for key in ("board_id", "counter", "trigger_time_tag", "channel_mask")}
+            if recorded is not None and not recorded >> int(ch) & 1:
+                continue
+            n = b["valid_samples"][k] if "valid_samples" in b else ns
+            waveforms.append(Waveform(board=b["index"], channel=int(ch), samples=matrix[k][:n].astype(np.int32),
+                                      label=labels[k], sampling_ns=float(b.get("sampling_period_ns", dt)),
+                                      pre_trigger=b.get("pre_trigger_samples"),
+                                      polarity=pol, threshold=thresholds[k], adc_bits=bits))
+        boards[b["index"]] = {key: b.get(key) for key in ("board_id", "counter", "trigger_time_tag", "channel_mask", "time_tag_ns")}
     return Event(index=int(header.get("event_index", 0)), waveforms=waveforms,
                  timestamp=header.get("timestamp"), boards=boards)
 

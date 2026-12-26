@@ -11,12 +11,13 @@ class Waveform:
     """One digitized channel of one event."""
     board: int
     channel: int
-    samples: np.ndarray                 # ADC counts (12 bit for the V1720)
+    samples: np.ndarray                 # ADC counts
     label: str = ""
     sampling_ns: float = 4.0            # 250 MS/s
     pre_trigger: Optional[int] = None   # samples before the trigger
     polarity: Optional[int] = None      # -1 negative pulses, +1 positive, None: detect from data
     threshold: Optional[int] = None     # local trigger threshold in ADC counts, if known
+    adc_bits: int = 12                  # 12 for the V1720, 14 for the Cosmo-Z Mini
 
     @property
     def name(self) -> str:

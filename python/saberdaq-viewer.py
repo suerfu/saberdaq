@@ -205,7 +205,7 @@ class Viewer:
         labels = []
         for b, c in self.keys:
             w = self.event.get(b, c)
-            labels.append(f"b{b} ch{c}" + (f"  {w.label}" if w.label else ""))
+            labels.append(f"b{b} ch{c}" + (f"  {w.label}" if w is not None and w.label else ""))
         h = min(0.03 * len(labels) + 0.02, 0.15)
         self.radio_ax = self.fig.add_axes([0.715, 0.03, 0.27, h])
         self.radio_ax.set_title("channel", fontsize=9, loc="left")
@@ -274,7 +274,10 @@ class Viewer:
             return
         b, c = self.keys[self.sel]
         w = self.event.get(b, c)
-        p = analyze(w.samples, w.sampling_ns, w.pre_trigger, w.polarity, nsigma=self.args.nsigma)
+        if w is None:       # channel did not fire in this event (Cosmo-Z event mode): show one that did
+            w = self.event.waveforms[0]
+        p = analyze(w.samples, w.sampling_ns, w.pre_trigger, w.polarity, nsigma=self.args.nsigma,
+                    adc_max=(1 << w.adc_bits) - 1)
 
         scale, tunit = (1e-3, "µs") if self.use_us else (1.0, "ns")
         dt = w.sampling_ns
@@ -355,7 +358,7 @@ class Viewer:
             "",
             f"event      {self.event.index}",
             f"counter    {fmt(bd.get('counter'), spec='')}",
-            f"trig. tag  {fmt(ttt, spec='')}" + (f"  ({ttt * 8e-6:.3f} ms)" if ttt is not None else ""),
+            f"trig. tag  {fmt(ttt, spec='')}" + (f"  ({ttt * (bd.get('time_tag_ns') or 8.0) * 1e-6:.3f} ms)" if ttt is not None else ""),
             f"time       {when}",
             f"channel    board {w.board}, ch {w.channel}" + (f'  "{w.label}"' if w.label else ""),
             f"samples    {len(w.samples)} x {w.sampling_ns:g} ns" +

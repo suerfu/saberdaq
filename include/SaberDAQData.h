@@ -7,6 +7,7 @@
 #include "SaberBoardRawData.h"
 #include "CAENV1495Parameter.h"
 #include "CAENV1720Parameter.h"
+#include "CosmoZParameter.h"
 
 
 class SaberDAQData {
@@ -39,6 +40,12 @@ public:
     vector<CAENV1720Parameter> GetADCParameters();
     
     void AddADCParameter( const CAENV1720Parameter& a);
+
+    void AddCosmoZBoard( const CosmoZParameter& a);
+        //!< Adds a Cosmo-Z board and allocates its waveform buffer.
+        //!< Such data hold Cosmo-Z boards only: GetADCParameters() is then empty.
+
+    const vector<CosmoZParameter>& GetCosmoZParameters() const { return cosmoz_parameters; }
 
     virtual void Write( ostream& os);
         //!< Function to write output directly to file
@@ -125,6 +132,8 @@ private:
 
     // header information to store ADC and trigger configuration
     vector<CAENV1720Parameter> adc_parameters;
+
+    vector<CosmoZParameter> cosmoz_parameters;
 
     CAENV1495Parameter trigger_parameter;
 

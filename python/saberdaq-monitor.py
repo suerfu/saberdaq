@@ -107,7 +107,7 @@ class Monitor:
                 if key not in self.keys:
                     self.keys.append(key)
                     self.keys.sort()
-                info = analyze(w.samples, w.sampling_ns, w.pre_trigger, w.polarity)
+                info = analyze(w.samples, w.sampling_ns, w.pre_trigger, w.polarity, adc_max=(1 << w.adc_bits) - 1)
                 if info.found:
                     for store, value in ((self.amplitudes, info.amplitude), (self.integrals, info.integral)):
                         values = store[key]
@@ -139,7 +139,7 @@ class Monitor:
 
         w = self.last_event.get(*key)
         if w is not None:
-            info = analyze(w.samples, w.sampling_ns, w.pre_trigger, w.polarity)
+            info = analyze(w.samples, w.sampling_ns, w.pre_trigger, w.polarity, adc_max=(1 << w.adc_bits) - 1)
             t = w.times_ns() / 1000.0
             self.line.set_data(t, w.samples)
             self.base_line.set_ydata([info.baseline, info.baseline])

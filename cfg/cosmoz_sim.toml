@@ -1,0 +1,51 @@
+# Simulated Cosmo-Z Mini - no hardware needed.
+#
+#   polaris --cfg cfg/cosmoz_sim.toml --output sim.hdf5 -e 1000
+#   python/saberdaq-viewer.py sim.hdf5
+#
+# lib/cszagent-sim is the board's agent program, compiled with a simulated vendor library
+# (cosmoz/sim). All settings are explained in cfg/cosmoz_mini.toml.
+
+[module.daq]
+    lib = "./lib/libsaberdaq.so"
+    fcn = "CosmoZDAQ"
+    enable = true
+    next_module = "recorder"
+
+    [module.daq.board0]
+        enable = true
+        driver = "agent"
+        connect_via = "local"
+        agent_path = "./lib/cszagent-sim"
+        mode = "scope"              # or "event"
+        pre_trigger_window_us = 1
+        post_trigger_window_us = 4
+
+        [module.daq.board0.channel0]
+            enable = true
+            label = "NaI-anode"
+            trigger_type = "fall"
+            threshold = 8000
+
+        [module.daq.board0.channel1]
+            enable = true
+            label = "Monitor"
+            trigger_type = "linkage"
+
+[module.recorder]
+    lib = "./lib/libsaberdaq.so"
+    fcn = "SaberHDF5Recorder"
+    enable = true
+    next_module = "graphics"
+
+[module.graphics]
+    lib = "./lib/libsaberdaq.so"
+    fcn = "SaberGraphics"
+    enable = true
+    next_module = "daq"
+    port = 6510
+    bind = "127.0.0.1"
+    update_interval = 0.1
+
+[setup]
+    location = "simulation"
