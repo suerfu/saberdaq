@@ -18,6 +18,12 @@ saberview/plugin.py and examples/viewer_module_template.py).
 The window has a data browser on the left: open data folders (they stay open the next time),
 browse their HDF5 files, open and close files, folders and live connections.
 
+The Spectra window (View > Spectra Window, Ctrl+P) shows the pulse-height spectrum, the charge
+spectrum and height vs charge of the channel shown, with each population (good, no pulse,
+noise, too small, spike, incomplete; from the "pulse quality" module) in its own colour.
+Live events are added as they arrive; a file is added with "fill from file". Changing a pulse
+finding or quality parameter recomputes the spectra.
+
 Data come from HDF5 files written by SaberHDF5Recorder, or live from the SaberGraphics
 module of a running DAQ (--live).
 
@@ -32,6 +38,8 @@ usage:
     saberdaq-viewer.py run.hdf5 --set "fixed window.length_ns=1500"
     saberdaq-viewer.py run.hdf5 --modules ~/my-modules
     saberdaq-viewer.py run.hdf5 --event 5 --save event5.png   # no window
+    saberdaq-viewer.py --live --spectra          # with the spectra window
+    saberdaq-viewer.py run.hdf5 --finder onset --save-spectra spectra.png   # no window
     saberdaq-viewer.py --list-modules
 """
 
@@ -132,6 +140,15 @@ def main():
     ap.add_argument("--fresh", action="store_true",
                     help="ignore the saved settings (open folders, module settings, "
                          "display options)")
+    ap.add_argument("--spectra", action="store_true",
+                    help="open the spectra window (and fill it from the file shown)")
+    ap.add_argument("--save-spectra", metavar="FILE",
+                    help="fill the spectra from the first file (or the live stream for "
+                         "--duration seconds), save them as an image and exit")
+    ap.add_argument("--max-events", type=int, metavar="N",
+                    help="--save-spectra: use at most the first N events of the file")
+    ap.add_argument("--duration", type=float, default=10.0, metavar="S",
+                    help="--save-spectra --live: collect events for S seconds (default 10)")
     ap.add_argument("--rate-window", type=float, default=5.0, metavar="S",
                     help="live: average the trigger rate over the last S seconds (default 5)")
     ap.add_argument("--save", metavar="FILE", help="draw the event, save it as an image and exit")
@@ -139,7 +156,8 @@ def main():
 
     # saved settings are not used for --save and --list-modules, so that they are reproducible
     from saberview import settings as settings_file
-    settings = {} if (args.fresh or args.save or args.list_modules) else settings_file.load()
+    headless = args.save or args.save_spectra or args.list_modules
+    settings = {} if (args.fresh or headless) else settings_file.load()
     reg = make_registry(args, settings)
     if args.list_modules:
         list_modules(reg)
@@ -162,6 +180,9 @@ def main():
     if args.save:
         save(args, reg, display, files, channel)
         return
+    if args.save_spectra:
+        save_spectra(args, reg, files, channel)
+        return
 
     # the window: folders go to the data browser; the first file (or the live stream) is shown
     import tkinter as tk
@@ -181,6 +202,10 @@ def main():
             app.load(args.event)
     if channel:
         app.select_channel(*channel)
+    if args.spectra:
+        app.open_spectra()
+        if app.source is not None and not app.source.live:
+            app.fill_spectra()
     root.mainloop()
 
 
@@ -212,6 +237,51 @@ def save(args, reg, display, files, channel):
         print(f"saved {args.save}")
     finally:
         source.close()
+
+
+def save_spectra(args, reg, files, channel):
+    """--save-spectra: fills the spectra from a file (or the live stream) and saves an image."""
+    import time
+    import matplotlib
+    matplotlib.use("Agg")       # no display needed
+    from matplotlib.figure import Figure
+    from saberview.spectra import SpectrumData, SpectrumOptions, SpectrumPlot
+
+    data = SpectrumData(keep=0)
+    if args.live:
+        source = LiveSource(*parse_address(args.live if args.live is not True else ""),
+                            rate_window=args.rate_window)
+        end = time.monotonic() + args.duration
+        try:
+            while time.monotonic() < end:
+                source.refresh()
+                for ev in source.last_batch:
+                    data.add_event(reg, ev)
+                time.sleep(0.2)
+        finally:
+            source.close()
+    elif files:
+        source = FileSource(files[0])
+        try:
+            n = len(source) if args.max_events is None else min(len(source), args.max_events)
+            for k in range(n):
+                data.add_event(reg, source.get(k))
+        finally:
+            source.close()
+    else:
+        raise SystemExit("--save-spectra needs a file or --live")
+
+    keys = data.keys()
+    if not keys:
+        raise SystemExit("no events")
+    key = channel if channel in keys else keys[0]
+    fig = Figure(figsize=(11, 8), layout="constrained")
+    SpectrumPlot(fig).draw(data, key, SpectrumOptions(), f"board {key[0]} ch {key[1]}:  ")
+    fig.savefig(args.save_spectra, dpi=100)
+    if data.errors:
+        print(f"{data.errors} waveforms failed: {data.last_error}", file=sys.stderr)
+    counts = ", ".join(f"{c} {n}" for c, n in data.counts(key).items())
+    print(f"saved {args.save_spectra}  ({data.events} events; {counts})")
 
 
 if __name__ == "__main__":

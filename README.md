@@ -139,6 +139,8 @@ python3 python/saberdaq-viewer.py run001.hdf5 --event 120 --channel 0:1
 python3 python/saberdaq-viewer.py --live localhost:6510         # follow the running DAQ
 python3 python/saberdaq-viewer.py --live --log                  # pulse height on a log scale
 python3 python/saberdaq-viewer.py run001.hdf5 --event 5 --save ev5.png   # no window
+python3 python/saberdaq-viewer.py --live --spectra              # with the spectra window
+python3 python/saberdaq-viewer.py run001.hdf5 --finder onset --save-spectra sp.png  # no window
 ```
 
 The window (Tk, which comes with Python) has three parts:
@@ -188,11 +190,46 @@ Keys: `←`/`→` (or `p`/`n`) event, `↑`/`↓` channel, `Home`/`End` first an
 an event; `b` baseline subtraction, `i` integral, `t` µs/ns, `l` log pulse height, `f` follow
 the live stream, `s` save a PNG of the plot and the info panel in the current directory.
 `Ctrl+O` open a file, `Ctrl+D` open a folder, `Ctrl+L` connect to a live DAQ, `Ctrl+W` close
-the file, `Ctrl+S` save the plot as..., `Ctrl+R` reload the analysis modules, `Ctrl+Q` quit
+the file, `Ctrl+S` save the plot as..., `Ctrl+R` reload the analysis modules, `Ctrl+P` the
+spectra window, `Ctrl+Q` quit
 (Help > Keyboard Shortcuts). In live mode the last 500 events are kept and can be browsed.
 
 The open folders, recent files, display options and module settings are saved in
 `~/.config/saberdaq/viewer.json`; `--fresh` starts without them.
+
+### Spectra
+
+View > Spectra Window (`Ctrl+P`, or `--spectra`) shows, for the channel selected in the main
+window:
+
+- the pulse-height spectrum (amplitude from the active pulse finder, ADC counts),
+- the charge spectrum (integral over the pulse region, ADC·ns),
+- pulse height vs charge, one point per waveform.
+
+Each population has its own colour: the classes of the *pulse quality* module (good, no pulse,
+noise, too small, spike, incomplete). Live, every event received goes into the spectra, also
+those the 500-event history no longer keeps. For a file, press *fill from file*; it runs in the
+background, and *stop* ends it. The spectra are emptied when another file or live connection
+is opened.
+
+Everything is configurable in the window:
+
+- **Pulse finding.** The finder, and buttons to its parameters and to the population limits
+  (the *pulse quality* parameters) in the Analysis tab.
+- **Recomputing.** The last 20000 waveforms ("keep waveforms") are kept, so a changed
+  parameter recomputes the spectra from them a moment later. Filling from a file starts again
+  instead.
+- **Axes.** Bins, height and charge ranges (empty = automatic), log counts, log axes for
+  height vs charge, and point size.
+- **Populations.** Each one can be shown or hidden, its colour chosen (*default colours* resets
+  them), and its count is shown.
+- **Saving.** *Save image...* writes PNG, PDF or SVG.
+
+These options are saved with the other settings. `--save-spectra FILE` fills the spectra from
+the first file given (`--max-events N`), or from `--live` for `--duration` seconds, saves them
+with the default options and exits; the finder and parameters come from `--finder` and `--set`.
+For the NaI detectors, `--finder onset --set "pulse quality.clip_level=400"` follows
+KamiokaGammaAnalysis.
 
 ### Analysis modules
 

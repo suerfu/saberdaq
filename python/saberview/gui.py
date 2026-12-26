@@ -24,7 +24,7 @@ this module only deals with widgets, navigation and settings.
 import os
 import time
 import tkinter as tk
-from tkinter import filedialog, messagebox, simpledialog, ttk
+from tkinter import colorchooser, filedialog, messagebox, simpledialog, ttk
 
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
 from matplotlib.figure import Figure
@@ -32,11 +32,17 @@ from matplotlib.figure import Figure
 from . import plugin, settings as settings_file
 from .render import Display, Renderer, save_report
 from .sources import FileSource, LiveSource, parse_address
+from .spectra import CLASSES, DEFAULT_COLORS, QUALITY, SpectrumData, SpectrumOptions, SpectrumPlot
 
 DATA_EXT = (".hdf5", ".h5", ".hdf")     # files shown in the data browser
 RECENT_MAX = 12                         # length of the Recent Files / Folders menus
 FOLDER_REFRESH_MS = 5000                # how often the data browser re-reads open folders
 LIVE_POLL_MS = 500                      # how often new live events are taken in
+SPECTRA_REDRAW_MS = 1000                # the spectra window redraws at most this often
+FILL_CHUNK = 20                         # events analysed between checks of the step time
+SPECTRA_STEP_S = 0.2                    # a fill / recompute step runs this long, then lets
+                                        # the GUI work
+SPECTRA_JOB_REDRAW_MS = 2000            # the spectra redraw this often during a fill
 
 KEYS_HELP = """\
 → / n        next event              ← / p       previous event
@@ -49,7 +55,7 @@ s            save PNG in the current directory (event + info panel)
 
 Ctrl+O  open file        Ctrl+D  open folder       Ctrl+L  connect to live DAQ
 Ctrl+W  close file       Ctrl+S  save plot as...   Ctrl+R  reload modules
-Ctrl+Q  quit
+Ctrl+P  spectra window   Ctrl+Q  quit
 
 Data browser: double-click or Enter opens a file; right-click for more.
 The plot toolbar zooms and pans; its home button restores the full view."""
@@ -538,6 +544,298 @@ class ModulePanel(ttk.Frame):
 
 
 # ---------------------------------------------------------------------------------------
+# Spectra window
+# ---------------------------------------------------------------------------------------
+
+class SpectraWindow:
+    """Pulse-height spectrum, charge spectrum and height vs charge of the channel shown in the
+    main window, coloured by population (the classes of the "pulse quality" overlay).
+
+    The data (App.spectra, a spectra.SpectrumData) is filled by the App: from every live event,
+    or from a whole file on request. This window only draws it and holds the controls; the
+    options are App.spectra_opts and are saved with the settings.
+    """
+
+    def __init__(self, app):
+        self.app = app
+        self.top = tk.Toplevel(app.root)
+        self.top.title("saberdaq spectra")
+        self.top.geometry(app.settings.get("spectra_geometry", "1250x820"))
+        self.top.protocol("WM_DELETE_WINDOW", self.close)
+        self.after_redraw = None        # id of the pending redraw
+        opt = app.spectra_opts
+
+        # controls on the right, plot on the left
+        side = ttk.Frame(self.top, padding=6)
+        side.pack(side="right", fill="y")
+        plot = ttk.Frame(self.top)
+        plot.pack(side="left", fill="both", expand=True)
+
+        self.fig = Figure(figsize=(9, 7), layout="constrained")
+        self.canvas = FigureCanvasTkAgg(self.fig, master=plot)
+        self.plot = SpectrumPlot(self.fig)
+        toolbar = NavigationToolbar2Tk(self.canvas, plot, pack_toolbar=False)
+        toolbar.update()
+        toolbar.pack(side="top", fill="x")
+        self.canvas.get_tk_widget().pack(side="top", fill="both", expand=True)
+
+        # what is shown
+        self.channel_label = ttk.Label(side, text="", font=("TkDefaultFont", 10, "bold"))
+        self.channel_label.pack(anchor="w")
+        self.count_label = ttk.Label(side, text="", wraplength=280, justify="left")
+        self.count_label.pack(anchor="w", pady=(0, 6))
+
+        # pulse finding: the viewer's modules, so the parameters are those of the Analysis tab
+        f = ttk.LabelFrame(side, text="pulse finding", padding=4)
+        f.pack(fill="x", pady=3)
+        ttk.Label(f, text="finder").grid(row=0, column=0, sticky="w")
+        self.finder_var = tk.StringVar(value=app.registry.finder_name or "")
+        self.finder_box = ttk.Combobox(f, textvariable=self.finder_var, state="readonly",
+                                       width=16, values=app.registry.names("finder"))
+        self.finder_box.grid(row=0, column=1, sticky="ew", padx=4)
+        self.finder_box.bind("<<ComboboxSelected>>",
+                             lambda e: app.set_finder(self.finder_var.get()))
+        ttk.Button(f, text="finder parameters...",
+                   command=lambda: self.edit_module(app.registry.finder_name)
+                   ).grid(row=1, column=0, columnspan=2, sticky="ew", pady=(4, 0))
+        ttk.Button(f, text="population (quality) limits...",
+                   command=lambda: self.edit_module(QUALITY)
+                   ).grid(row=2, column=0, columnspan=2, sticky="ew", pady=(2, 0))
+        ttk.Label(f, text="Changing them recomputes the spectra from the kept waveforms.",
+                  wraplength=260, foreground="gray").grid(row=3, column=0, columnspan=2,
+                                                          sticky="w", pady=(2, 0))
+        f.columnconfigure(1, weight=1)
+
+        # axes
+        f = ttk.LabelFrame(side, text="axes", padding=4)
+        f.pack(fill="x", pady=3)
+        self.bins_var = tk.StringVar(value=str(opt.bins))
+        self.marker_var = tk.StringVar(value=f"{opt.marker_size:g}")
+        self.range_vars = {}
+        row = 0
+        ttk.Label(f, text="bins").grid(row=row, column=0, sticky="w")
+        e = ttk.Spinbox(f, from_=10, to=5000, increment=10, textvariable=self.bins_var, width=8,
+                        command=self.apply)
+        e.grid(row=row, column=1, sticky="w")
+        e.bind("<Return>", self.apply)
+        e.bind("<FocusOut>", self.apply)
+        for name, label in (("height_range", "height [ADC]"), ("charge_range", "charge [ADC·ns]")):
+            row += 1
+            ttk.Label(f, text=label).grid(row=row, column=0, sticky="w")
+            r = getattr(opt, name) or (None, None)
+            pair = []
+            for col, v in enumerate(r):
+                var = tk.StringVar(value="" if v is None else f"{v:g}")
+                e = ttk.Entry(f, textvariable=var, width=9)
+                e.grid(row=row, column=1 + col, sticky="w", padx=(0, 2))
+                e.bind("<Return>", self.apply)
+                e.bind("<FocusOut>", self.apply)
+                pair.append(var)
+            self.range_vars[name] = pair
+        row += 1
+        ttk.Label(f, text="(min, max; empty: automatic)", foreground="gray").grid(
+            row=row, column=0, columnspan=3, sticky="w")
+        row += 1
+        self.log_counts = tk.BooleanVar(value=opt.log_counts)
+        self.log_2d = tk.BooleanVar(value=opt.log_2d)
+        ttk.Checkbutton(f, text="log counts", variable=self.log_counts,
+                        command=self.apply).grid(row=row, column=0, columnspan=2, sticky="w")
+        row += 1
+        ttk.Checkbutton(f, text="log axes (height vs charge)", variable=self.log_2d,
+                        command=self.apply).grid(row=row, column=0, columnspan=3, sticky="w")
+        row += 1
+        ttk.Label(f, text="point size").grid(row=row, column=0, sticky="w")
+        e = ttk.Spinbox(f, from_=0.5, to=10, increment=0.5, textvariable=self.marker_var,
+                        width=8, command=self.apply)
+        e.grid(row=row, column=1, sticky="w")
+        e.bind("<Return>", self.apply)
+
+        # populations: shown or not, colour, number of entries
+        f = ttk.LabelFrame(side, text="populations", padding=4)
+        f.pack(fill="x", pady=3)
+        self.show_vars, self.color_buttons, self.count_labels = {}, {}, {}
+        for i, name in enumerate(CLASSES):
+            var = tk.BooleanVar(value=opt.show.get(name, True))
+            ttk.Checkbutton(f, text=name, variable=var, command=self.apply).grid(
+                row=i, column=0, sticky="w")
+            b = tk.Button(f, width=3, relief="raised", bg=opt.colors[name],
+                          activebackground=opt.colors[name],
+                          command=lambda n=name: self.choose_color(n))
+            b.grid(row=i, column=1, padx=4, pady=1)
+            lab = ttk.Label(f, text="", width=8, anchor="e")
+            lab.grid(row=i, column=2, sticky="e")
+            self.show_vars[name] = var
+            self.color_buttons[name] = b
+            self.count_labels[name] = lab
+        ttk.Button(f, text="default colours", command=self.reset_colors).grid(
+            row=len(CLASSES), column=0, columnspan=3, sticky="ew", pady=(4, 0))
+
+        # filling
+        f = ttk.LabelFrame(side, text="data", padding=4)
+        f.pack(fill="x", pady=3)
+        ttk.Label(f, text="keep waveforms").grid(row=0, column=0, sticky="w")
+        self.keep_var = tk.StringVar(value=str(app.spectra.keep))
+        e = ttk.Entry(f, textvariable=self.keep_var, width=9)
+        e.grid(row=0, column=1, sticky="w")
+        e.bind("<Return>", self.apply_keep)
+        e.bind("<FocusOut>", self.apply_keep)
+        ttk.Button(f, text="fill from file", command=app.fill_spectra).grid(
+            row=1, column=0, sticky="ew", pady=(4, 0))
+        ttk.Button(f, text="stop", command=app.stop_spectra_job).grid(
+            row=1, column=1, sticky="ew", pady=(4, 0))
+        ttk.Button(f, text="recompute", command=app.recompute_spectra).grid(
+            row=2, column=0, sticky="ew", pady=(2, 0))
+        ttk.Button(f, text="clear", command=app.clear_spectra).grid(
+            row=2, column=1, sticky="ew", pady=(2, 0))
+        ttk.Button(f, text="save image...", command=self.ask_save).grid(
+            row=3, column=0, columnspan=2, sticky="ew", pady=(2, 0))
+        self.job_label = ttk.Label(f, text="", foreground="gray", wraplength=260)
+        self.job_label.grid(row=4, column=0, columnspan=2, sticky="w", pady=(4, 0))
+        ttk.Label(side, text="Live events are added as they arrive.", foreground="gray",
+                  wraplength=280).pack(anchor="w", pady=(6, 0))
+
+        self.redraw()
+
+    # ---- options ------------------------------------------------------------------------
+
+    def apply(self, _e=None):
+        """Reads the controls into App.spectra_opts and redraws."""
+        opt = self.app.spectra_opts
+        try:
+            opt.bins = max(1, int(float(self.bins_var.get())))
+        except ValueError:
+            self.bins_var.set(str(opt.bins))
+        try:
+            opt.marker_size = max(0.1, float(self.marker_var.get()))
+        except ValueError:
+            self.marker_var.set(f"{opt.marker_size:g}")
+        for name, pair in self.range_vars.items():
+            values = []
+            for var in pair:
+                text = var.get().strip()
+                try:
+                    values.append(float(text) if text else None)
+                except ValueError:
+                    values.append(None)
+                    var.set("")
+            setattr(opt, name, None if values == [None, None] else tuple(values))
+        opt.log_counts = self.log_counts.get()
+        opt.log_2d = self.log_2d.get()
+        for name, var in self.show_vars.items():
+            opt.show[name] = var.get()
+        self.redraw()
+
+    def apply_keep(self, _e=None):
+        """Changes the number of waveforms kept for recomputing."""
+        try:
+            self.app.spectra.set_keep(int(float(self.keep_var.get())))
+        except ValueError:
+            pass
+        self.keep_var.set(str(self.app.spectra.keep))
+
+    def choose_color(self, name):
+        """Opens a colour chooser for population `name`."""
+        opt = self.app.spectra_opts
+        rgb, hexcolor = colorchooser.askcolor(color=opt.colors[name], parent=self.top,
+                                              title=f"colour of {name}")
+        if hexcolor:
+            self.set_color(name, hexcolor)
+            self.redraw()
+
+    def set_color(self, name, color):
+        """Sets the colour of a population and its button."""
+        self.app.spectra_opts.colors[name] = color
+        self.color_buttons[name].configure(bg=color, activebackground=color)
+
+    def reset_colors(self):
+        """Back to the default colours."""
+        for name, color in DEFAULT_COLORS.items():
+            self.set_color(name, color)
+        self.redraw()
+
+    def edit_module(self, name):
+        """Shows the parameters of module `name` in the Analysis tab of the main window."""
+        app = self.app
+        if name in app.registry.classes:
+            app.notebook.select(app.modules)
+            app.modules.show(name)
+            app.root.lift()
+
+    def sync_finder(self):
+        """Updates the finder list and choice (the registry changed)."""
+        self.finder_box["values"] = self.app.registry.names("finder")
+        self.finder_var.set(self.app.registry.finder_name or "")
+
+    # ---- drawing ------------------------------------------------------------------------
+
+    def key(self):
+        """Channel to show: the one shown in the main window, else the first with entries."""
+        app = self.app
+        if app.keys and app.sel < len(app.keys) and app.keys[app.sel] in app.spectra.keys():
+            return app.keys[app.sel]
+        keys = app.spectra.keys()
+        if app.keys and app.sel < len(app.keys):
+            return app.keys[app.sel] if not keys else keys[0]
+        return keys[0] if keys else None
+
+    def schedule(self, ms=SPECTRA_REDRAW_MS):
+        """Redraws in `ms` ms, unless a redraw is already pending (called for every new
+        event, so that the window redraws at most every `ms` ms)."""
+        if self.after_redraw is None:
+            self.after_redraw = self.top.after(ms, self.redraw)
+
+    def redraw(self):
+        """Draws the spectra of the current channel now."""
+        if self.after_redraw is not None:
+            self.top.after_cancel(self.after_redraw)
+            self.after_redraw = None
+        app, data = self.app, self.app.spectra
+        key = self.key()
+        if key is None:
+            title = ""
+            self.channel_label.configure(text="no channel yet")
+        else:
+            w = app.event.get(*key) if app.event is not None else None
+            label = f"  ({w.label})" if w is not None and w.label else ""
+            title = f"board {key[0]} ch {key[1]}{label}:  "
+            self.channel_label.configure(text=f"board {key[0]} ch {key[1]}{label}")
+        self.plot.draw(data, key, app.spectra_opts, title)
+        self.canvas.draw_idle()
+
+        counts = data.counts(key) if key is not None else {c: 0 for c in CLASSES}
+        for name, lab in self.count_labels.items():
+            lab.configure(text=str(counts[name]))
+        text = (f"{data.events} events, {len(data)} waveforms, {len(data.waveforms)} kept"
+                f"  —  finder: {app.registry.finder_name}")
+        if data.errors:
+            text += f"\n{data.errors} waveforms failed: {data.last_error}"
+        self.count_label.configure(text=text)
+
+    def set_job_text(self, text):
+        self.job_label.configure(text=text)
+
+    def ask_save(self):
+        """Saves the spectra figure as an image."""
+        path = filedialog.asksaveasfilename(
+            parent=self.top, title="Save spectra", defaultextension=".png",
+            filetypes=[("PNG", "*.png"), ("PDF", "*.pdf"), ("SVG", "*.svg"), ("all", "*")])
+        if path:
+            self.fig.savefig(path, dpi=120)
+            self.app.status(f"saved {path}")
+
+    def close(self):
+        """Closes the window (the data is kept and still filled)."""
+        try:
+            self.app.settings["spectra_geometry"] = self.top.geometry()
+        except tk.TclError:
+            pass
+        if self.after_redraw is not None:
+            self.top.after_cancel(self.after_redraw)
+        self.top.destroy()
+        self.app.spectra_window = None
+
+
+# ---------------------------------------------------------------------------------------
 # Main window
 # ---------------------------------------------------------------------------------------
 
@@ -560,6 +858,14 @@ class App:
         self.keys = []
         self.sel = 0
         self.after_live = None      # id of the pending poll_live() call
+
+        # spectra: filled from live events, or from a file on request (see SpectraWindow)
+        self.spectra = SpectrumData(keep=self.settings.get("spectra_keep", 20000))
+        self.spectra_opts = SpectrumOptions.from_dict(self.settings.get("spectra"))
+        self.spectra_window = None
+        self.spectra_job = None         # (generator, description) of a running fill/recompute
+        self.after_spectra_job = None   # id of its next step
+        self.after_recompute = None     # id of a pending recompute after a module change
 
         # display options as Tk variables, shared by the View menu and the check boxes
         d = display or Display()
@@ -683,6 +989,8 @@ class App:
                       command=lambda: self.select(self.sel - 1))
         v.add_command(label="Go to Event...", accelerator="Ctrl+G", command=self.ask_goto)
         v.add_separator()
+        v.add_command(label="Spectra Window", accelerator="Ctrl+P", command=self.open_spectra)
+        v.add_separator()
         self.show_browser = tk.BooleanVar(value=True)
         v.add_checkbutton(label="Data Browser", variable=self.show_browser,
                           command=self.toggle_browser)
@@ -767,7 +1075,8 @@ class App:
         for seq, fn in (("<Control-o>", self.ask_file), ("<Control-d>", self.ask_folder),
                         ("<Control-l>", self.ask_live), ("<Control-w>", self.close_source),
                         ("<Control-s>", self.ask_save), ("<Control-q>", self.quit),
-                        ("<Control-r>", self.reload_modules), ("<Control-g>", self.ask_goto)):
+                        ("<Control-r>", self.reload_modules), ("<Control-g>", self.ask_goto),
+                        ("<Control-p>", self.open_spectra)):
             # call fn, then return "break" so that Tk does not handle the key further
             r.bind_all(seq, lambda e, fn=fn: (fn(), "break")[1])
         r.bind("<Key>", self.on_key)
@@ -940,6 +1249,12 @@ class App:
         self.browser.mark_active()
         self.show_metadata()
 
+        # the spectra belong to one source
+        self.stop_spectra_job()
+        self.spectra.clear()
+        if self.spectra_window is not None:
+            self.spectra_window.redraw()
+
     def close_source(self, clear=True):
         """Closes the file or live connection shown; with clear=True also empties the window."""
         if self.after_live is not None:
@@ -1098,6 +1413,8 @@ class App:
             return
         self.sel = i % len(self.keys)
         self.redraw()
+        if self.spectra_window is not None:
+            self.spectra_window.redraw()
 
     def select_channel(self, board, channel):
         """Shows the given channel, if the event has it."""
@@ -1114,6 +1431,13 @@ class App:
         if src.dropped != dropped:
             self.k = max(0, self.k - (src.dropped - dropped))
             self.event_var.set(str(self.k))
+
+        # every new event goes into the spectra (unless they are being recomputed)
+        if n and self.spectra_job is None:
+            for ev in src.last_batch:
+                self.spectra.add_event(self.registry, ev)
+            if self.spectra_window is not None:
+                self.spectra_window.schedule()
         return n
 
     def on_follow(self):
@@ -1232,10 +1556,118 @@ class App:
     # ---- modules ------------------------------------------------------------------------
 
     def module_changed(self):
-        """A module setting changed: update the menus and the panel, and redraw."""
+        """A module setting changed: update the menus and the panel, and redraw. The spectra
+        are recomputed shortly after (once, if several settings change in a row)."""
         self.update_module_menus()
         self.modules.sync_vars()
         self.redraw()
+        if self.spectra_window is not None:
+            self.spectra_window.sync_finder()
+        if len(self.spectra.waveforms):
+            if self.after_recompute is not None:
+                self.root.after_cancel(self.after_recompute)
+            self.after_recompute = self.root.after(400, self.recompute_spectra)
+
+    # ---- spectra ------------------------------------------------------------------------
+
+    def open_spectra(self):
+        """View > Spectra Window: opens it, or brings it to the front."""
+        if self.spectra_window is None:
+            self.spectra_window = SpectraWindow(self)
+        else:
+            self.spectra_window.top.lift()
+            self.spectra_window.redraw()
+
+    def fill_spectra(self):
+        """Fills the spectra from all events of the file shown (replacing what they held)."""
+        src = self.source
+        if src is None:
+            self.status("open a file first")
+            return
+        if src.live:
+            self.status("live events are added to the spectra as they arrive")
+            return
+        self.stop_spectra_job()
+        self.spectra.clear()
+        n = len(src)
+
+        def fill():
+            for k in range(n):
+                try:
+                    self.spectra.add_event(self.registry, src.get(k))
+                except Exception as e:      # an unreadable event: skip it
+                    self.spectra.errors += 1
+                    self.spectra.last_error = f"event {k}: {type(e).__name__}: {e}"
+                if (k + 1) % FILL_CHUNK == 0:
+                    yield k + 1, n
+            yield n, n
+
+        self.run_spectra_job(fill(), "filling")
+
+    def recompute_spectra(self):
+        """Recomputes the spectra from the kept waveforms with the current module settings."""
+        self.after_recompute = None
+        if self.spectra_job is not None and self.spectra_job[1] == "filling":
+            # a file is being filled: start it again with the new settings
+            self.fill_spectra()
+            return
+        self.stop_spectra_job()
+        self.run_spectra_job(self.spectra.recompute(self.registry, chunk=FILL_CHUNK),
+                             "recomputing")
+
+    def clear_spectra(self):
+        """Empties the spectra."""
+        self.stop_spectra_job()
+        self.spectra.clear()
+        if self.spectra_window is not None:
+            self.spectra_window.redraw()
+
+    def run_spectra_job(self, gen, what):
+        """Runs generator `gen` (yielding (done, total)) in steps between GUI events."""
+        self.spectra_job = (gen, what)
+        self.step_spectra_job()
+
+    def step_spectra_job(self):
+        """One step of the running spectra job, then schedules the next."""
+        self.after_spectra_job = None
+        if self.spectra_job is None:
+            return
+        gen, what = self.spectra_job
+        win = self.spectra_window
+        done = total = None
+        end = time.monotonic() + SPECTRA_STEP_S
+        try:
+            while True:
+                done, total = next(gen)
+                if done >= total or time.monotonic() > end:
+                    break
+        except StopIteration:
+            done = total = None
+        if done is None or done >= total:
+            self.spectra_job = None
+            self.status(f"spectra: {what} done")
+            if win is not None:
+                win.set_job_text("")
+                win.redraw()
+            return
+        text = f"{what} {done} / {total}"
+        self.status("spectra: " + text)
+        if win is not None:
+            win.set_job_text(text)
+            win.schedule(SPECTRA_JOB_REDRAW_MS)
+        self.after_spectra_job = self.root.after(1, self.step_spectra_job)
+
+    def stop_spectra_job(self):
+        """Stops filling or recomputing (what is done so far stays)."""
+        if self.after_spectra_job is not None:
+            self.root.after_cancel(self.after_spectra_job)
+            self.after_spectra_job = None
+        if self.spectra_job is not None:
+            self.status(f"spectra: {self.spectra_job[1]} stopped")
+            self.spectra_job = None
+            if self.spectra_window is not None:
+                self.spectra_window.set_job_text("stopped")
+                self.spectra_window.redraw()
 
     def set_finder(self, name):
         """Analysis > Pulse Finder: makes `name` the active finder."""
@@ -1366,6 +1798,13 @@ class App:
         self.settings["folders"] = self.browser.folders()
         self.settings["registry"] = self.registry.state()
         self.settings["display"] = {k: v.get() for k, v in self.vars.items()}
+        self.settings["spectra"] = self.spectra_opts.to_dict()
+        self.settings["spectra_keep"] = self.spectra.keep
+        if self.spectra_window is not None:
+            try:
+                self.settings["spectra_geometry"] = self.spectra_window.top.geometry()
+            except tk.TclError:
+                pass
         try:
             self.settings["geometry"] = self.root.geometry()
         except tk.TclError:

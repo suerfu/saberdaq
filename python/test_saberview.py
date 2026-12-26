@@ -575,6 +575,7 @@ class TestSources(unittest.TestCase):
         src.client.queue = [event(i) for i in range(4)]
         src.refresh()
         self.assertEqual(src.dropped, 0)
+        self.assertEqual([e.index for e in src.last_batch], [0, 1, 2, 3])
         src.client.queue = [event(i) for i in range(4, 7)]
         src.refresh()
         self.assertEqual(src.dropped, 2)
@@ -618,6 +619,120 @@ class TestDataBrowser(unittest.TestCase):
                 self.assertEqual(b.nodes[x1], b.nodes[x2])
         finally:
             root.destroy()
+
+
+class TestSpectra(unittest.TestCase):
+    """Spectra of many events, split into the populations of the pulse quality module."""
+
+    def setUp(self):
+        from saberview.plugin import Registry
+        self.reg = Registry()
+        self.reg.load_builtin()
+        self.reg.set_finder("onset")
+
+    def events(self):
+        """Ten good pulses of growing height, three spikes, two noise-only waveforms, with
+        two channels each (board 0 channel 1 is a copy of channel 0)."""
+        from saberview.event import Event, Waveform
+        waves = [synthetic(amp=100.0 * (i + 1), seed=i) for i in range(10)]
+        waves += [synthetic(tau=8.0, rise=2.0, seed=20 + i) for i in range(3)]
+        waves += [synthetic(amp=0, seed=30 + i) for i in range(2)]
+        out = []
+        for i, w in enumerate(waves):
+            ws = [Waveform(0, ch, w, pre_trigger=250, polarity=-1) for ch in (0, 1)]
+            out.append(Event(index=i, waveforms=ws))
+        return out
+
+    def test_fill_and_counts(self):
+        from saberview.spectra import SpectrumData
+        d = SpectrumData(keep=100)
+        for ev in self.events():
+            d.add_event(self.reg, ev)
+        self.assertEqual(d.events, 15)
+        self.assertEqual(len(d), 30)
+        self.assertEqual(d.keys(), [(0, 0), (0, 1)])
+        c = d.counts((0, 0))
+        self.assertEqual((c["good"], c["spike"], c["no pulse"]), (10, 3, 2))
+        height, charge, cls = d.arrays((0, 0))
+        np.testing.assert_allclose(height[:10], 100.0 * np.arange(1, 11), rtol=0.05)
+        self.assertTrue(np.all(np.diff(charge[:10]) > 0))
+        self.assertEqual(len(d.waveforms), 30)
+        self.assertEqual(d.waveforms[0].samples.dtype, np.uint16)
+
+    def test_recompute_with_new_parameters(self):
+        from saberview.spectra import SpectrumData
+        d = SpectrumData(keep=100)
+        for ev in self.events():
+            d.add_event(self.reg, ev)
+        # a charge limit above the smaller pulses makes them "too small"
+        self.reg.get("pulse quality").set_value("min_charge", 1.5e5)
+        steps = list(d.recompute(self.reg, chunk=7))
+        self.assertEqual(steps[-1], (30, 30))
+        c = d.counts((0, 0))
+        self.assertGreater(c["too small"], 0)
+        # ("too small" is tested before "spike", so the small spikes move there too)
+        self.assertEqual(c["good"] + c["too small"] + c["spike"], 13)
+        self.assertLess(c["good"], 10)
+        self.assertEqual(len(d), 30)
+
+    def test_keep_limit_and_errors(self):
+        from saberview.plugin import PulseFinder
+        from saberview.spectra import SpectrumData
+        d = SpectrumData(keep=4)
+        for ev in self.events()[:5]:
+            d.add_event(self.reg, ev)
+        self.assertEqual((len(d), len(d.waveforms)), (10, 4))
+        d.set_keep(2)
+        self.assertEqual(len(d.waveforms), 2)
+
+        class Broken(PulseFinder):
+            name = "broken"
+
+            def compute(self, ctx):
+                raise RuntimeError("no")
+        self.reg.register(Broken)
+        self.reg.set_finder("broken")
+        d.add_event(self.reg, self.events()[0])
+        self.assertEqual(d.errors, 2)
+        self.assertIn("RuntimeError", d.last_error)
+
+    def test_options_round_trip(self):
+        from saberview.spectra import SpectrumOptions
+        o = SpectrumOptions(bins=50, height_range=(None, 900.0), log_2d=False)
+        o.colors["good"] = "#00ff00"
+        o.show["noise"] = False
+        p = SpectrumOptions.from_dict(json.loads(json.dumps(o.to_dict())))
+        self.assertEqual((p.bins, p.height_range, p.log_2d), (50, (None, 900.0), False))
+        self.assertEqual((p.colors["good"], p.show["noise"]), ("#00ff00", False))
+        # broken settings keep the defaults
+        q = SpectrumOptions.from_dict({"bins": "x", "colors": {"nonsense": "red"}, "show": 3})
+        self.assertEqual(q.bins, SpectrumOptions().bins)
+        self.assertNotIn("nonsense", q.colors)
+
+    def test_plot(self):
+        import matplotlib
+        matplotlib.use("Agg")
+        from matplotlib.figure import Figure
+        from saberview.spectra import SpectrumData, SpectrumOptions, SpectrumPlot
+        d = SpectrumData()
+        for ev in self.events():
+            d.add_event(self.reg, ev)
+        fig = Figure()
+        plot = SpectrumPlot(fig)
+        for opt in (SpectrumOptions(), SpectrumOptions(log_counts=False, log_2d=False,
+                                                       height_range=(0.0, 500.0))):
+            opt.colors["good"] = "#123456"
+            opt.show["no pulse"] = False
+            plot.draw(d, (0, 0), opt)
+            fig.canvas.draw()
+            labels = [t.get_text() for t in plot.ax_2d.get_legend().get_texts()]
+            self.assertIn("good (10)", labels)
+            self.assertFalse(any(t.startswith("no pulse") for t in labels))
+            good = [l for l in plot.ax_2d.lines if l.get_label().startswith("good")][0]
+            self.assertEqual(matplotlib.colors.to_hex(good.get_color()), "#123456")
+        self.assertEqual(plot.ax_h.get_xlim(), (0.0, 500.0))
+        plot.draw(SpectrumData(), None, SpectrumOptions())     # empty: no error
+        fig.canvas.draw()
 
 
 if __name__ == "__main__":

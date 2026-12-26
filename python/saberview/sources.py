@@ -116,6 +116,8 @@ class LiveSource:
         self.arrivals = collections.deque()     # (arrival time, event index) of recent events
         self.dropped = 0        # events pushed out of the front of the history so far: an
                                 # event at position k is at k - (increase of dropped) later
+        self.last_batch = []    # the events taken in by the last refresh(), all of them
+                                # (the history may keep fewer)
 
     def refresh(self):
         """Takes in the events received since the last call; returns how many there were."""
@@ -132,6 +134,7 @@ class LiveSource:
 
         self.dropped += max(0, len(self.history) + len(events) - self.history.maxlen)
         self.history.extend(events)
+        self.last_batch = events
         return len(events)
 
     def rate_lines(self, k=None):
