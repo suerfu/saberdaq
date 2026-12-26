@@ -735,5 +735,330 @@ class TestSpectra(unittest.TestCase):
         fig.canvas.draw()
 
 
+def write_h5(path, n_events=3):
+    """A small saberdaq HDF5 file: board 0 with channels 0 (a pulse) and 2 (flat)."""
+    import h5py
+    with h5py.File(path, "w") as f:
+        g = f.create_group("adc_0")
+        g.attrs["channel_index"] = np.array([0, 2], dtype=np.int32)
+        g.attrs["channel_label"] = np.array([b"NaI", b"noise"])
+        g.attrs["channel_threshold"] = np.array([3950, 4030], dtype=np.int32)
+        g.attrs["nb_pre_trigger_sample"] = 250
+        g.attrs["board_sampling_rate"] = 250e6
+        g.attrs["trigger_polarity"] = 0
+        for k in range(n_events):
+            data = np.full((2, 2500), 3980, dtype=np.uint16)
+            data[0] = synthetic(amp=200.0 * (k + 1), seed=k)
+            ds = g.create_dataset(f"event_{k}", data=data)
+            ds.attrs["counter"] = k
+            ds.attrs["timestamp"] = 1000 + k
+
+
+class TestFigJSON(unittest.TestCase):
+    """Matplotlib drawing converted into a Plotly figure for the web viewer."""
+
+    def render(self, log=False, overlays=True):
+        import matplotlib
+        matplotlib.use("Agg")
+        from matplotlib.figure import Figure
+        from saberview.event import Event, Waveform
+        from saberview.plugin import Registry
+        from saberview.render import Display, Renderer
+
+        class Src:
+            live = False
+
+            def describe(self):
+                return "test"
+
+            def rate_lines(self, k):
+                return []
+
+        reg = Registry()
+        reg.load_builtin()
+        reg.set_finder("onset")
+        if overlays:
+            for o in reg.names("overlay"):
+                reg.enable(o)
+        w = Waveform(board=0, channel=0, samples=synthetic(), pre_trigger=250, polarity=-1,
+                     threshold=3950)
+        r = Renderer(Figure(), reg, Display(log=log))
+        r.render(Src(), 0, Event(index=0, waveforms=[w]), (0, 0))
+        return r
+
+    def test_linear(self):
+        from saberview.figjson import convert
+        r = self.render()
+        fig = convert(r.ax, r.ax2)
+        json.dumps(fig, allow_nan=False)        # valid JSON: NaN became null
+        self.assertEqual(fig["skipped"], [])
+        names = [t["name"] for t in fig["data"]]
+        self.assertIn("waveform", names)
+        self.assertIn("running integral", names)
+        # the waveform axes is "y2" in front of the integral ("y", on the right)
+        wave = fig["data"][names.index("waveform")]
+        self.assertEqual(wave["yaxis"], "y2")
+        self.assertEqual(len(wave["x"]), 2500)
+        self.assertEqual(fig["data"][names.index("running integral")]["yaxis"], "y")
+        lay = fig["layout"]
+        self.assertEqual((lay["yaxis2"]["overlaying"], lay["yaxis"]["side"]), ("y", "right"))
+        self.assertEqual(lay["yaxis2"]["title"]["text"], "ADC counts")
+        # axvspan: x in data, y over the whole plot; axhline: y in data
+        spans = [s for s in lay["shapes"] if s.get("name") == "pulse region"]
+        self.assertEqual(len(spans), 1)
+        self.assertEqual((spans[0]["xref"], spans[0]["yref"]), ("x", "y2 domain"))
+        self.assertLess(spans[0]["x0"], spans[0]["x1"])
+        trig = [s for s in lay["shapes"] if s.get("name") == "trigger threshold"][0]
+        self.assertEqual((trig["type"], trig["yref"], trig["y0"]), ("line", "y2", 3950.0))
+        self.assertEqual(trig["line"]["dash"], "dashdot")
+        texts = [a["text"] for a in lay["annotations"]]
+        self.assertTrue(any(t.startswith("max ") for t in texts))
+        self.assertTrue(lay["showlegend"])
+
+    def test_log_and_unknown_artists(self):
+        from saberview.figjson import convert
+        r = self.render(log=True, overlays=False)
+        r.ax.imshow([[0, 1], [1, 0]])           # not convertible: reported
+        fig = convert(r.ax, r.ax2)
+        y = fig["layout"]["yaxis2"]
+        self.assertEqual(y["type"], "log")
+        lo, hi = r.ax.get_ylim()
+        self.assertAlmostEqual(y["range"][0], np.log10(lo))
+        self.assertAlmostEqual(y["range"][1], np.log10(hi))
+        peak = [a for a in fig["layout"]["annotations"] if a["text"].startswith("peak")][0]
+        self.assertGreater(peak["y"], 1.0)      # log10 of the amplitude (~500)
+        self.assertLess(peak["y"], 3.0)
+        self.assertEqual(fig["skipped"], ["AxesImage"])
+        # pulse height below the baseline: gaps (null), not NaN
+        h = [t for t in fig["data"] if t["name"] == "pulse height"][0]
+        self.assertIn(None, h["y"])
+
+    def test_without_twin(self):
+        import matplotlib
+        matplotlib.use("Agg")
+        from matplotlib.figure import Figure
+        from saberview.figjson import color, convert
+        ax = Figure().add_subplot()
+        ax.plot([0, 1, 2], [1, 2, 3], "o--", color="tab:red", label="data")
+        ax.scatter([1, 2], [2, 3], label="points")
+        ax.fill_between([0, 1], [0, 1], alpha=0.3)
+        ax.text(0.5, 0.9, "note", transform=ax.transAxes)
+        ax.legend(loc="lower left")
+        fig = convert(ax)
+        line = [t for t in fig["data"] if t["name"] == "data"][0]
+        pts = [t for t in fig["data"] if t["name"] == "points"][0]
+        filled = [t for t in fig["data"] if t.get("fill")][0]
+        self.assertEqual((line["mode"], line["line"]["dash"], line["yaxis"]),
+                         ("lines+markers", "dash", "y"))
+        self.assertEqual(line["line"]["color"], color("tab:red"))
+        self.assertEqual(pts["mode"], "markers")
+        self.assertEqual(filled["fill"], "toself")
+        note = fig["layout"]["annotations"][0]
+        self.assertEqual((note["xref"], note["yref"], note["text"]),
+                         ("x domain", "y domain", "note"))
+        self.assertEqual((fig["layout"]["legend"]["xanchor"], fig["layout"]["legend"]["yanchor"]),
+                         ("left", "bottom"))
+        self.assertNotIn("yaxis2", fig["layout"])
+
+
+class TestWebApp(unittest.TestCase):
+    """The web viewer's HTTP server, run in this process."""
+
+    def setUp(self):
+        try:
+            import h5py                         # noqa: F401
+        except ImportError:
+            self.skipTest("h5py not installed")
+        import matplotlib
+        matplotlib.use("Agg")
+        from saberview.plugin import Registry
+        from saberview.webapp import Server, Viewer
+
+        self.tmp = tempfile.TemporaryDirectory()
+        self.data = os.path.join(self.tmp.name, "data")
+        os.makedirs(os.path.join(self.data, "sub"))
+        self.file = os.path.join(self.data, "sub", "run1.hdf5")
+        write_h5(self.file)
+        with open(os.path.join(self.data, "notes.txt"), "w") as f:
+            f.write("not data")
+        reg = Registry()
+        reg.load_builtin()
+        self.viewer = Viewer(reg, folders=[self.data],
+                             settings_path=os.path.join(self.tmp.name, "web.json"))
+        self.server = Server(("127.0.0.1", 0), self.viewer)
+        self.port = self.server.server_address[1]
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.tmp.cleanup()
+
+    def request(self, path, body=None, headers=None, raw=False):
+        """(status, answer) of a GET, or of a POST when body is given."""
+        import urllib.error
+        import urllib.request
+        h = dict(headers or {})
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode() if not isinstance(body, bytes) else body
+            h.setdefault("Content-Type", "application/json")
+        req = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", data=data,
+                                     headers=h)
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                content = r.read()
+                return r.status, content if raw else json.loads(content)
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+
+    def test_browse_a_file(self):
+        status, state = self.request("/api/state")
+        self.assertEqual(status, 200)
+        self.assertEqual([f["name"] for f in state["files"]], [os.path.join("sub", "run1.hdf5")])
+        self.assertIsNone(state["news"]["source"])
+        self.assertEqual(self.request("/api/event?k=0")[0], 409)       # nothing open
+
+        status, news = self.request("/api/open", {"path": self.file})
+        self.assertEqual(status, 200)
+        self.assertEqual(news["source"]["n"], 3)
+        status, ev = self.request("/api/event?k=1&board=0&channel=2&log=1")
+        self.assertEqual(status, 200)
+        self.assertEqual((ev["k"], ev["index"], ev["key"]), (1, 1, [0, 2]))
+        self.assertEqual([(c["channel"], c["label"]) for c in ev["keys"]],
+                         [(0, "NaI"), (2, "noise")])
+        self.assertEqual(ev["figure"]["layout"]["yaxis2"]["type"], "log")
+        self.assertIn("event      1", ev["info"])
+        # past the end: the last event; an unknown channel: the first
+        status, ev = self.request("/api/event?k=99&board=5&channel=5")
+        self.assertEqual((ev["k"], ev["key"]), (2, [0, 0]))
+        self.assertEqual(self.request("/api/event?k=x")[0], 400)
+
+        status, png = self.request("/api/report.png?k=0", raw=True)
+        self.assertEqual((status, png[:4]), (200, b"\x89PNG"))
+        status, meta = self.request("/api/metadata")
+        self.assertEqual(meta[0]["section"], "file")
+
+        status, news = self.request("/api/close", {})
+        self.assertIsNone(news["source"])
+
+    def test_page_files(self):
+        status, html = self.request("/", raw=True)
+        self.assertEqual(status, 200)
+        self.assertIn(b"viewer.js", html)
+        for path in ("/viewer.js", "/viewer.css", "/vendor/plotly-2.35.2.min.js"):
+            self.assertEqual(self.request(path, raw=True)[0], 200, path)
+        for path in ("/../webapp.py", "/%2e%2e/webapp.py", "/nothing.js"):
+            self.assertEqual(self.request(path)[0], 404, path)
+
+    def test_protections(self):
+        # a file outside the data folders, or not a data file
+        self.assertEqual(self.request("/api/open", {"path": "/etc/passwd"})[0], 403)
+        self.assertEqual(self.request("/api/open", {"path": os.path.join(self.data,
+                                                                         "notes.txt")})[0], 403)
+        self.assertEqual(self.request("/api/open", {"path": os.path.join(
+            self.data, "..", "data", "sub", "..", "..", "x.hdf5")})[0], 403)
+        # changes must be JSON; other host names are refused
+        self.assertEqual(self.request("/api/close", b"path=x", headers={
+            "Content-Type": "application/x-www-form-urlencoded"})[0], 415)
+        self.assertEqual(self.request("/api/state", headers={"Host": "evil.example"})[0], 403)
+        self.assertEqual(self.request("/api/state", headers={"Host": "localhost:1234"})[0], 200)
+
+    def test_modules(self):
+        status, m = self.request("/api/module", {"action": "finder", "name": "onset"})
+        self.assertEqual((status, m["finder"]), (200, "onset"))
+        status, m = self.request("/api/module", {"action": "param", "name": "onset",
+                                                 "param": "nsigma", "value": "7.5"})
+        self.assertEqual(status, 200)
+        nsigma = [p for p in m["modules"]["onset"]["params"] if p["name"] == "nsigma"][0]
+        self.assertEqual((nsigma["value"], nsigma["type"]), (7.5, "float"))
+        status, err = self.request("/api/module", {"action": "param", "name": "onset",
+                                                   "param": "nsigma", "value": "x"})
+        self.assertEqual(status, 400)
+        self.assertIn("nsigma", err["error"])
+        self.assertEqual(self.request("/api/module", {"action": "finder",
+                                                      "name": "nothing"})[0], 400)
+        status, m = self.request("/api/module", {"action": "overlay", "name": "CFD time",
+                                                 "on": True})
+        self.assertIn("CFD time", [o["name"] for o in m["overlays"] if o["enabled"]])
+        # kept for the next start
+        with open(os.path.join(self.tmp.name, "web.json")) as f:
+            saved = json.load(f)["registry"]
+        self.assertEqual((saved["finder"], saved["values"]["onset"]["nsigma"]), ("onset", 7.5))
+        self.assertIn("CFD time", saved["enabled"])
+        self.assertEqual(self.viewer.news()["settings"], 3)     # three changes made
+
+    def test_live_position(self):
+        """A live position given with the browser's `dropped` still names the same event."""
+        import collections
+        from saberview.event import Event, Waveform
+
+        class FakeLive:
+            live = True
+            name = "live test"
+
+            def __init__(self):
+                self.history = collections.deque(maxlen=5)
+                self.dropped = 0
+
+            def push(self, i):
+                if len(self.history) == self.history.maxlen:
+                    self.dropped += 1
+                w = Waveform(0, 0, synthetic(seed=i), pre_trigger=250, polarity=-1)
+                self.history.append(Event(index=i, waveforms=[w]))
+
+            def __len__(self):
+                return len(self.history)
+
+            def get(self, k):
+                return self.history[k]
+
+            def refresh(self):
+                return 0
+
+            def describe(self):
+                return "live test"
+
+            def rate_lines(self, k=None):
+                return []
+
+            def close(self):
+                pass
+
+        src = FakeLive()
+        for i in range(5):
+            src.push(i)
+        self.viewer.source = src
+        status, ev = self.request("/api/event?k=2&dropped=0")
+        self.assertEqual(ev["index"], 2)
+        src.push(5)
+        src.push(6)                             # two events dropped out
+        status, ev = self.request("/api/event?k=2&dropped=0")
+        self.assertEqual((ev["index"], ev["k"], ev["dropped"]), (2, 0, 2))
+        status, ev = self.request("/api/event?k=-1&dropped=0")
+        self.assertEqual(ev["index"], 6)
+
+    def test_updates_stream(self):
+        import http.client
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        c.request("GET", "/api/updates")
+        r = c.getresponse()
+        self.assertEqual(r.getheader("Content-Type"), "text/event-stream")
+
+        def next_news():
+            while True:
+                line = r.fp.readline().decode()
+                if line.startswith("data: "):
+                    return json.loads(line[6:])
+
+        first = next_news()
+        self.request("/api/open", {"path": self.file})
+        news = next_news()
+        self.assertGreater(news["version"], first["version"])
+        self.assertEqual(news["source"]["n"], 3)
+        c.close()
+
+
 if __name__ == "__main__":
     unittest.main()

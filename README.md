@@ -302,6 +302,66 @@ print(p.amplitude, p.integral, p.rise_time)
 
 Tests: `python3 python/test_saberview.py`.
 
+## Event viewer in the web browser
+
+`saberdaq-web.py` is the event viewer as a web page. A small server, made with the Python
+standard library only, does the same analysis as `saberdaq-viewer.py`: the same pulse finders,
+overlays (built-in and your own) and settings. The browser plots the result interactively.
+
+```
+python3 python/saberdaq-web.py data/                  # then open http://localhost:8050
+python3 python/saberdaq-web.py --live data/           # follow the running DAQ
+python3 python/saberdaq-web.py --live daqpc:6510 --finder onset --port 8060 data/
+```
+
+Watching from another computer: the server listens on this computer only, so forward the port
+over SSH and open `http://localhost:8050` on your side:
+
+```
+ssh -L 8050:localhost:8050 daqpc
+```
+
+The page shows:
+
+- the waveform with the pulse analysis and the enabled overlays;
+- the info panel;
+- the analysis settings;
+- the file attributes.
+
+Live, "follow" shows each new event as it arrives. Otherwise the page keeps showing the same
+event while older ones drop out of the 500 kept.
+
+- **Zooming.** Drag to zoom, double-click to see everything, click a legend entry to hide
+  it. The zoom is kept while you step through the events of a channel.
+- **Keys.** The same as the Tk viewer (←/→, ↑/↓, Home/End, g, f, b, i, t, l, s).
+- **Saving.** *Save PNG* saves the plot with the info text, as `--save` does.
+
+Several browsers can watch at once:
+
+- **Shared:** the file or live connection, the analysis modules and their settings. A change
+  shows up in every browser.
+- **Per browser:** the event, the channel and the display options, kept in the browser.
+
+The module settings are saved in `~/.config/saberdaq/webviewer.json`. `--fresh` ignores them.
+The module options (`--finder`, `--set`, `--modules`, ...) are those of `saberdaq-viewer.py`.
+
+How it works:
+
+- Overlay modules draw with matplotlib as usual.
+- The server converts what they drew into a Plotly figure (`saberview/figjson.py`). It handles
+  lines, `axhline`/`axvline`, `axhspan`/`axvspan`, text, annotations, `scatter` and
+  `fill_between`. Anything else is left out, and the info panel says so.
+- plotly.js is kept in the repository (`python/saberview/web/vendor`), so no internet access
+  is needed.
+
+Security:
+
+- Files can be opened only from the folders and files given on the command line.
+- Requests that do not name the server as `localhost` (or a name given with `--allow-host`)
+  are refused.
+- Changes must be sent as JSON, so other web sites cannot make them.
+- `--host 0.0.0.0` opens the server to the network, without a password. Prefer the SSH tunnel.
+
 ## Frequency spectrum (FFT)
 
 `saberdaq-fft.py` computes the noise spectrum of each channel: the FFT of every event (Hann

@@ -1,0 +1,158 @@
+/* saberdaq web viewer: page layout. */
+
+* { box-sizing: border-box; }
+
+html, body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  font: 13px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: #222;
+  background: #f4f5f7;
+}
+
+button, select, input { font: inherit; }
+
+button {
+  padding: 2px 8px;
+  border: 1px solid #b8bcc4;
+  border-radius: 4px;
+  background: #fff;
+  cursor: pointer;
+}
+
+button:hover { background: #eef1f6; }
+
+.muted { color: #6b7280; }
+.error { color: #b42318; white-space: pre-wrap; }
+.note { color: #6b7280; font-size: 12px; margin: 4px 0 8px; }
+.sep { width: 1px; height: 20px; background: #d0d4da; margin: 0 4px; }
+
+/* top bar and navigation */
+
+#top, #nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 6px 10px;
+  background: #fff;
+  border-bottom: 1px solid #dde0e5;
+}
+
+#top .brand { font-weight: 600; margin-right: 6px; }
+#file-select { max-width: 420px; }
+#k { width: 80px; }
+#nav label, #top label { display: inline-flex; align-items: center; gap: 4px; }
+
+.dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  margin-left: auto;
+  background: #9ca3af;
+}
+
+.dot.ok { background: #16a34a; }
+.dot.bad { background: #dc2626; }
+
+/* plot and side panel */
+
+main {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+#plot-area {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  background: #fff;
+}
+
+#plot { position: absolute; inset: 0; }
+
+.message {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #6b7280;
+  font-size: 15px;
+  white-space: pre-wrap;
+  text-align: center;
+  pointer-events: none;
+}
+
+.message[hidden] { display: none; }
+
+#side {
+  width: 420px;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid #dde0e5;
+  background: #fff;
+}
+
+.tabs { display: flex; border-bottom: 1px solid #dde0e5; }
+
+.tabs button {
+  flex: 1;
+  border: none;
+  border-radius: 0;
+  padding: 6px;
+  background: #f4f5f7;
+}
+
+.tabs button.active { background: #fff; font-weight: 600; box-shadow: inset 0 -2px #2563eb; }
+
+.tab { display: none; flex: 1; overflow: auto; padding: 8px 10px; }
+.tab.active { display: block; }
+
+#info, .keys {
+  margin: 0;
+  font: 12px/1.4 ui-monospace, "Cascadia Mono", "DejaVu Sans Mono", monospace;
+  white-space: pre-wrap;
+}
+
+/* analysis settings */
+
+.row { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
+.row select { flex: 1; }
+
+fieldset { border: 1px solid #dde0e5; border-radius: 4px; margin: 8px 0; padding: 4px 8px; }
+fieldset label { display: block; }
+
+#params {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 8px;
+  align-items: center;
+}
+
+#params label { font-family: ui-monospace, monospace; font-size: 12px; }
+#params input[type=text], #params input[type=number], #params select { width: 100%; }
+#params .changed { font-weight: 600; }
+#params input.bad { outline: 2px solid #dc2626; }
+
+/* file attributes */
+
+#metadata h4 { margin: 10px 0 4px; }
+#metadata table { border-collapse: collapse; width: 100%; font-size: 12px; }
+#metadata td { border-top: 1px solid #eef0f3; padding: 1px 4px; vertical-align: top; }
+#metadata td:first-child { color: #6b7280; white-space: nowrap; }
+#metadata td:last-child { word-break: break-all; }
+
+#status {
+  padding: 3px 10px;
+  border-top: 1px solid #dde0e5;
+  background: #fff;
+  color: #4b5563;
+  min-height: 22px;
+}

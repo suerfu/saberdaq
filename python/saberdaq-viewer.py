@@ -49,65 +49,9 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from saberview.plugin import Registry                   # noqa: E402
+from saberview.cli import add_module_args, list_modules, make_registry   # noqa: E402
 from saberview.render import Display                    # noqa: E402
 from saberview.sources import FileSource, LiveSource, parse_address   # noqa: E402
-
-
-def make_registry(args, settings):
-    """Loads the analysis modules and applies the saved settings, then the command line.
-
-    Exits with a message if a module, overlay or parameter named on the command line does not
-    exist.
-    """
-    # built-in modules, plus the module paths of the last session and --modules
-    reg = Registry()
-    reg.load_default(extra=list(settings.get("registry", {}).get("paths", []))
-                     + (args.modules or []))
-    if settings.get("registry"):
-        reg.restore(settings["registry"])
-
-    # command line options override the saved settings
-    if args.nsigma is not None and "threshold" in reg.classes:
-        reg.get("threshold").set_value("nsigma", args.nsigma)
-    try:
-        if args.finder:
-            reg.set_finder(args.finder)
-        for name in args.overlay or []:
-            reg.enable(name)
-        for name in args.no_overlay or []:
-            reg.enable(name, False)
-    except KeyError as e:
-        raise SystemExit(f"{e.args[0]} (see --list-modules)")
-
-    # --set MODULE.PARAM=VALUE (the module name may contain dots: split at the last one)
-    for item in args.set or []:
-        target, _, value = item.partition("=")
-        module, _, param = target.rpartition(".")
-        if not module or not value:
-            raise SystemExit(f"--set {item}: expected MODULE.PARAM=VALUE")
-        if module not in reg.classes:
-            raise SystemExit(f"--set {item}: no module {module!r}")
-        try:
-            reg.get(module).set_value(param, value)
-        except (KeyError, ValueError) as e:
-            raise SystemExit(f"--set {item}: {e}")
-    return reg
-
-
-def list_modules(reg):
-    """Prints the modules with their parameters (* marks the active finder / enabled overlays)."""
-    for kind, title in (("finder", "pulse finders"), ("overlay", "overlays")):
-        print(f"{title}:")
-        for n in reg.names(kind):
-            m = reg.get(n)
-            mark = "*" if (n == reg.finder_name or n in reg.enabled) else " "
-            src = "" if m.source == "built-in" else f"   [{m.source}]"
-            print(f" {mark} {n}{src}")
-            for p in m.params:
-                print(f"       {p.name} = {m.p[p.name]!r}   {p.help}")
-    for e in reg.errors:
-        print("error:", e, file=sys.stderr)
 
 
 def main():
@@ -122,21 +66,9 @@ def main():
                          "default localhost:6510")
     ap.add_argument("-e", "--event", type=int, default=0, help="event number to show first")
     ap.add_argument("-c", "--channel", help="channel to show first, as board:channel (e.g. 0:1)")
-    ap.add_argument("--nsigma", type=float,
-                    help="threshold finder: pulse threshold in units of baseline RMS")
     ap.add_argument("--log", action="store_true",
                     help="show the pulse height (signal above baseline) on a logarithmic y axis")
-    ap.add_argument("--finder", metavar="NAME", help="pulse finder to use (see --list-modules)")
-    ap.add_argument("--overlay", action="append", metavar="NAME",
-                    help="switch an overlay module on (repeatable)")
-    ap.add_argument("--no-overlay", action="append", metavar="NAME",
-                    help="switch an overlay module off")
-    ap.add_argument("--set", action="append", metavar="MODULE.PARAM=VALUE",
-                    help="set a module parameter")
-    ap.add_argument("--modules", action="append", metavar="PATH",
-                    help="load analysis modules from a .py file or a folder (repeatable)")
-    ap.add_argument("--list-modules", action="store_true",
-                    help="list the analysis modules and exit")
+    add_module_args(ap)
     ap.add_argument("--fresh", action="store_true",
                     help="ignore the saved settings (open folders, module settings, "
                          "display options)")

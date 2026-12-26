@@ -11,11 +11,15 @@ Modules:
     plugins - the built-in modules
     sources - event sources of the viewer (file, live stream)
     render  - draws a waveform with its analysis (toolkit independent)
+    spectra - pulse-height and charge spectra of many waveforms, by population
     gui     - the Tk window of the viewer
+    figjson - converts the matplotlib drawing into a Plotly figure (web viewer)
+    webapp  - the web viewer's HTTP server; its page is in web/
+    cli     - command line options shared by the viewers
     settings - viewer settings kept between sessions
 
-Programs: saberdaq-monitor.py (real-time monitor), saberdaq-viewer.py (event viewer) and
-saberdaq-fft.py (noise spectrum).
+Programs: saberdaq-monitor.py (real-time monitor), saberdaq-viewer.py (event viewer),
+saberdaq-web.py (event viewer in the web browser) and saberdaq-fft.py (noise spectrum).
 """
 
 from .event import Event, Waveform

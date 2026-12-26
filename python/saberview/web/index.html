@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>saberdaq event viewer</title>
+<link rel="stylesheet" href="viewer.css">
+<script src="vendor/plotly-2.35.2.min.js"></script>
+</head>
+<body>
+
+<!-- top bar: what is shown -->
+<header id="top">
+  <span class="brand">saberdaq</span>
+  <label>file
+    <select id="file-select"><option value="">— choose a file —</option></select>
+  </label>
+  <span class="sep"></span>
+  <label>live
+    <input id="live-address" type="text" placeholder="localhost:6510" size="16">
+  </label>
+  <button id="live-connect" type="button">connect</button>
+  <button id="close-source" type="button" title="close the file or live connection">close</button>
+  <span id="source-name" class="muted"></span>
+  <span id="connection" class="dot" title="connection to the viewer server"></span>
+</header>
+
+<!-- navigation and display options -->
+<nav id="nav">
+  <button id="first" type="button" title="first event (Home)">⏮</button>
+  <button id="prev" type="button" title="previous event (← or p)">◀</button>
+  <label><span id="k-label">event</span>
+    <input id="k" type="number" min="0" value="0" title="position in the file (g)">
+  </label>
+  <span id="of" class="muted"></span>
+  <button id="next" type="button" title="next event (→ or n)">▶</button>
+  <button id="last" type="button" title="last event (End)">⏭</button>
+  <label id="follow-box" hidden><input id="follow" type="checkbox"> follow (f)</label>
+  <span class="sep"></span>
+  <label>channel <select id="channel" title="↑ / ↓"></select></label>
+  <span class="sep"></span>
+  <label title="subtract the baseline (b)"><input type="checkbox" data-display="subtract"> subtract baseline</label>
+  <label title="running integral (i)"><input type="checkbox" data-display="integral"> integral</label>
+  <label title="time in µs or ns (t)"><input type="checkbox" data-display="us"> µs</label>
+  <label title="pulse height on a log axis (l)"><input type="checkbox" data-display="log"> log height</label>
+  <label><input type="checkbox" data-display="legend"> legend</label>
+  <span class="sep"></span>
+  <a id="save-png" href="#" title="the plot and the info text as an image (s)">save PNG</a>
+</nav>
+
+<main>
+  <section id="plot-area">
+    <div id="plot"></div>
+    <div id="plot-message" class="message">open a file or connect to a running DAQ</div>
+  </section>
+
+  <aside id="side">
+    <div class="tabs" role="tablist">
+      <button type="button" role="tab" data-tab="info" class="active">Info</button>
+      <button type="button" role="tab" data-tab="analysis">Analysis</button>
+      <button type="button" role="tab" data-tab="file">File</button>
+      <button type="button" role="tab" data-tab="help">Keys</button>
+    </div>
+
+    <div id="tab-info" class="tab active">
+      <pre id="info"></pre>
+    </div>
+
+    <div id="tab-analysis" class="tab">
+      <p class="note">Shared by everybody watching: a change applies to all browsers.</p>
+      <label class="row">pulse finder <select id="finder"></select></label>
+      <fieldset>
+        <legend>overlays</legend>
+        <div id="overlays"></div>
+      </fieldset>
+      <label class="row">settings of <select id="module"></select></label>
+      <div id="module-description" class="note"></div>
+      <form id="params" autocomplete="off"></form>
+      <div class="row">
+        <button id="reset-module" type="button">defaults</button>
+        <span id="param-error" class="error"></span>
+      </div>
+      <div id="module-errors" class="error"></div>
+    </div>
+
+    <div id="tab-file" class="tab">
+      <div id="metadata"></div>
+    </div>
+
+    <div id="tab-help" class="tab">
+      <pre class="keys">
+→ / n        next event
+← / p        previous event
+↓ / ↑        next / previous channel
+Home / End   first / last event
+g            go to event
+f            follow new events (live)
+b            subtract baseline
+i            running integral
+t            µs / ns
+l            log pulse height
+s            save PNG (plot and info)
+
+Plot: drag to zoom, double-click to
+see everything; click a legend entry
+to hide it. The zoom is kept while
+you step through the events.</pre>
+    </div>
+  </aside>
+</main>
+
+<footer id="status"></footer>
+
+<script src="viewer.js"></script>
+</body>
+</html>
