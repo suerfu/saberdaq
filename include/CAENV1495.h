@@ -1,3 +1,11 @@
+/// \file CAENV1495.h
+/// Declares CAENV1495, the control class of the CAEN V1495 FPGA board programmed as the
+/// global trigger logic: coincidence of the NaI crystal signals, majority of the liquid
+/// scintillator veto signals, and the resulting trigger output (see V1495_OMODE).
+///
+/// The settings are held in a CAENV1495Parameter object; the registers are described in
+/// CAENV1495Parameter.h (V1495_REG).
+
 #ifndef LINUX
     #define LINUX
 #endif
@@ -11,93 +19,123 @@
 #include "CAENV1495Parameter.h"
 
 /// This class implements access and control of the physical V1495 board.
-//
-/// SetXXX methods will first modify data member in the CAENV1495Parameter class member, then call relevant ConfigRegister methods to write value onto the registers.
-class CAENV1495 : public VMEBoard<CAENV1495Parameter>{
+///
+/// SetXXX methods will first modify data member in the CAENV1495Parameter class member,
+/// then call relevant ConfigRegister methods to write value onto the registers.
+/// GetXXX methods read the value back from the register.
+///
+/// Bits of the control register REG_CTRL:
+///     [0] run (1 = start), [1] reset (active low), [3:2] output mode, [4] crystal re-trigger,
+///     [5] veto re-trigger, [15:6] veto mask, [19:16] majority level, [22:20] signal delay,
+///     [30:23] trigger output duration.
+class CAENV1495 : public VMEBoard<CAENV1495Parameter> {
 
 public:
-    CAENV1495( int32_t h, CAENV1495Parameter p=CAENV1495Parameter());
-        //!< Constructor. handle, base and V1495Param are handled in the parent abstract class already. Nothing to be done.
+
+    /// Constructor. Stores the parameters, resets the board and writes all registers.
+    CAENV1495(int32_t h, CAENV1495Parameter p = CAENV1495Parameter());
+
+    /// Destructor. Since no memory is allocated, do nothing.
     ~CAENV1495();
-        //!< Destructor. Since no moemry is allocated, do nothing.
 
+    /// To start board, both write start bit and clear the reset bit by writing 0b11 to bits [1:0].
     void StartBoard();
-        //!< To start board, both write start bit and clear the reset bit by writing 0b11.
+
+    /// To stop board write 0 to bit[0]
     void StopBoard();
-        //!< To stop board write 0 to bit[0]
+
+    /// To reset, temporarily set bit[1] to 0.
     void Reset();
-        //!< To reset, temperarily set bit[1] to 0.
 
+    /// Sets the output mode (write to register).
+    ///
+    /// Output mode represented as enum, bit[3:2]
+    /// First set the parameter, and call ConfigControlReg() to update.
     void SetOutputMode(V1495_OMODE mode);
-        //!< Sets the output mode (write to register).
-        //
-        //!< Output mode represented as enum, bit[3:2]
-        //!< First set the parameter, and call ConfigControlReg() to update.
+
+    /// Retrieves output mode from register.
+    ///
+    /// output mode is enum type, explicit static cast is needed to convert from int to enum.
     V1495_OMODE GetOutputMode();
-        //!< Retrieves output mode from register.
-        //
-        //!< output mode is enum type, explicit static cast is needed to convert from int to enum.
 
+    /// Write to register to enable retrig on crystal (1st arg) and liquid scintillator (2nd arg).
     void EnableRetrigger(bool crystal, bool veto);
-        //!< Write to register to enable retrig on crystal (1st arg) and liquid scintillator (2nd arg).
 
+    /// Sets liquid scintillator mask. Input is 32-bit, but will be masked with 0x3ff to take only
+    /// first 10 bits.
     void SetVetoMask(uint32_t mask);
-        //!< Sets liquid scintillator mask. Input is 32-bit, but will be masked with 0x3ff to take only first 10 bits.
+
+    /// Returns an integer corresponding to the liquid scintillator mask.
     uint32_t GetVetoMask();
-        //!< Returns an integer corresponding to the liquid scintillator mask.
 
+    /// Sets liquid scintillator majority level (values above 10 are set to 10).
     void SetMajorityLevel(uint32_t level);
-        //!< Sets liquid scintillator majority level.
+
+    /// Retrieves liquid scintillator majority level stored on the register.
     uint32_t GetMajorityLevel();
-        //!< Retrieves liquid scintillator majority level stored on the register.
 
+    /// Sets signal delay (3 bits), effective only in veto mode.
     void SetSignalDelay(uint32_t delay);
-        //!< Sets signal delay, effective only in veto mode.
+
+    /// Retrieves value of signal delay from register.
     uint32_t GetSignalDelay();
-        //!< Retrieves value of signal delay from register.
 
+    /// Sets trigger output duration (8 bits).
+    /// First update member variable, and then write onto register by calling relevant Config method.
     void SetTriggerTime(uint32_t time);
-        //!< Sets trigger output duration. First update member variable, and then write onto register by calling relevant Config method.
+
+    /// Returns trigger time stored on the register.
     uint32_t GetTriggerTime();
-        //!< Returns trigger time stored on the register.
 
+    /// Updates member variable for crystal coincidence window length (16 bits) and writes register
+    /// via Config function.
     void SetGateLenXystal(uint32_t time);
-        //!< Updates member variable for crystal coincidence window length and writes register via Config function.
+
+    /// Returns value stored in the register.
     uint32_t GetGateLenXystal();
-        //!< Returns value stored in the register.
+
+    /// Updates member variable for liquid scintillator coincidence window length (16 bits) and
+    /// writes register via Config function.
     void SetGateLenVeto(uint32_t time);
-        //!< Updates member variable for liquid scintillator coincidence window length and writes register via Config function.
+
+    /// Returns value stored in the register.
     uint32_t GetGateLenVeto();
-        //!< Returns value stored in the register.
 
+    /// Changes member variable for dead time (16 bits) and updates register via relevant Config method.
     void SetDeadTime(uint32_t time);
-        //!< Changes member variable for dead time and updates register via relevant Config method.
+
+    /// Retrieves dead time from register.
     uint32_t GetDeadTime();
-        //!< Retrieves dead time from register.
+
+    /// Changes member variable for veto window length (16 bits) and updates register via relevant
+    /// Config method.
     void SetVetoTime(uint32_t time);
-        //!< Changes member variable for veto window length and updates register via relevant Config method.
+
+    /// Retrieves veto time from register.
     uint32_t GetVetoTime();
-        //!< Retrieves veto time from register.
 
+    /// Generates trigger upon write access.
     void TriggerFPGA();
-        //!< Generates trigger upon write access.
-
 
 private:
 
+    /// Initialize will call all Config methods successively. It is used upon construction.
     void Initialize();
-        //!< Initialize will call all Config methods successively. It is used upon construction.
 
+    /// Updates control register with values from member variable CAENV1495Parameter.
+    ///
+    /// Updated members are output mode, re-trigger, liquid scintillator mask, majority level,
+    /// trigger delay in veto mode, and trigger output duration.
+    /// Bits [1:0] (run, reset) are written as 0.
     void ConfigControlReg();
-        //!< Updates control register with values from member variable CAENV1495Parameter.
-        //
-        //!< Updated members are output mode, re-trigger, liquid scintillator mask, majority level, trigger delay in veto mode, and trigger output duration.
+
+    /// Updates Gate Length Register with values in the member variable CAENV1495Parameter.
+    ///
+    /// crystal and liquid scintillator coincidence window will be updated.
     void ConfigInputGate();
-        //!< Updates Gate Length Register with values in the member variable CAENV1495Parameter.
-        //
-        //!< crystal and liquid scintillator coincidence window will be updated.
+
+    /// Updates dead time and veto window length.
     void ConfigDeadTime();
-        //!< Updates dead time and veto window length.
 };
 
 #endif

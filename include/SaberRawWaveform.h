@@ -1,4 +1,6 @@
-// Object containing information about raw waveform - raw in that original digitizer count is stored.
+// SaberRawWaveform: the waveform of one channel in one event, as read from a raw data file
+// by SaberDecoder ("raw" in that the original digitizer counts are stored), together with
+// the channel's settings and the event's header information.
 
 #ifndef SABERRAWWAVEFORM_H
 #define SABERRAWWAVEFORM_H 1
@@ -14,100 +16,113 @@ using std::vector;
 using std::string;
 
 
-/// This class contains information that is available in the raw data file. It does not contain processed information such as pulse height or integral.
-class SaberRawWaveform : public Waveform<uint16_t>{
+/// This class contains information that is available in the raw data file. It does not contain
+/// processed information such as pulse height or integral.
+class SaberRawWaveform : public Waveform<uint16_t> {
 
 public:
 
+    /// Default constructor
     SaberRawWaveform();
-        //!< Default constructor
 
-    SaberRawWaveform( const SaberRawWaveform& rhs ); 
-        //!< Copy constructor
+    /// Copy constructor. Copies everything except the option field.
+    SaberRawWaveform(const SaberRawWaveform& rhs);
 
+    /// Destructor
     ~SaberRawWaveform();
-        //!< Destructor
 
-    SaberRawWaveform& operator=( const SaberRawWaveform& rhs );
-        //!< Assignment operator
+    /// Assignment operator. Copies the channel and event information, but not the samples
+    /// or the option field.
+    SaberRawWaveform& operator=(const SaberRawWaveform& rhs);
 
 
+    /// Get event ID. This is the event ID (event counter) obtained from board.
     uint64_t GetEventID();
-        //!< Get event ID. This is the event ID obtained from board.
-    void SetEventID( uint64_t s );
-        //!< Get event ID. This is the event ID obtained from board.
+    /// Set event ID.
+    void SetEventID(uint64_t s);
 
 
+    /// Get board ID
     int GetBoardID();
-        //!< Get board ID
-    void SetBoardID( int s );
-        //!< Set board ID
+    /// Set board ID
+    void SetBoardID(int s);
 
 
+    /// Get channel ID
     int GetChannelID();
-        //!< Get channel ID
-    void SetChannelID( int s );
-        //!< Set channel ID
+    /// Set channel ID
+    void SetChannelID(int s);
 
 
+    /// Get descriptor
     int GetDescriptor();
-        //!< Get descriptor
-    void SetDescriptor( int s );
-        //!< Set descriptor
+    /// Set descriptor
+    void SetDescriptor(int s);
 
 
+    /// Get label. Label is a string that can be used to identify waveform.
     string GetLabel();
-        //!< Get label. Label is a string that can be used to identify waveform.
-    void SetLabel( string s);
-        //!< Set label.
+    /// Set label.
+    void SetLabel(string s);
 
 
+    /// Get trigger time tag.
     uint32_t GetTrigTimeTag();
-        //!< Get trigger time tag.
-    void SetTrigTimeTag( uint32_t s );
-        //!< Set trigger time tag.
+    /// Set trigger time tag.
+    void SetTrigTimeTag(uint32_t s);
 
-    void SetOptionField( uint32_t a);
-    uint32_t GetOptionField(){ return option; };
+    /// Set / get the option (pattern) field of the board's event header.
+    void SetOptionField(uint32_t a);
+    uint32_t GetOptionField() { return option; };
 
+    /// Get / set the channel's trigger threshold (ADC counts).
     int GetThreshold();
     int GetThreshold() const;
-    void SetThreshold( int s );
+    void SetThreshold(int s);
 
+    /// Get time cross threshold.
     int GetTXThreshold();
-        //!< Get time cross threshold.
-    void SetTXThreshold( int s );
-        //!< Set time cross threshold.
+    /// Set time cross threshold.
+    void SetTXThreshold(int s);
 
-    vector<int> GetTXThreshold( int level, bool pos_polarity = false);
-        //!< Returns a vector of time stamps where waveform crosses a set level
+    /// Returns a vector of sample indices where the waveform crosses a set level: going up
+    /// through it if pos_polarity, otherwise going down. Each index is that of the first
+    /// sample at or beyond the level.
+    vector<int> GetTXThreshold(int level, bool pos_polarity = false);
 
+    /// Get DAC offset
     int GetDAC();
-        //!< Get DAC offset
-    void SetDAC( int s );
-        //!< Set DAC offset
+    /// Set DAC offset
+    void SetDAC(int s);
 
 
+    /// Get / set the number of samples before the trigger.
     int GetPreTrigSample();
-    void SetPreTrigSample( int s );
+    void SetPreTrigSample(int s);
 
+    /// Get / set the number of samples after the trigger.
     int GetPostTrigSample();
-    void SetPostTrigSample( int s );
+    void SetPostTrigSample(int s);
 
+    /// Get / set the time between two samples in ns.
     int GetSampleInterval();
-    void SetSampleInterval( int s );
+    void SetSampleInterval(int s);
 
-    int GetMax(){ return *std::max_element( cbegin(), cend());}
+    int GetMax() { return *std::max_element(cbegin(), cend());}
 
-    int GetMin(){ return *std::min_element( cbegin(), cend());}
+    int GetMin() { return *std::min_element(cbegin(), cend());}
 
-    int GetMax( int i, int j){ return *std::max_element( cbegin()+i, cbegin()+j);}
+    /// Maximum of samples [i, j).
+    int GetMax(int i, int j) { return *std::max_element(cbegin() + i, cbegin() + j);}
 
-    int GetMin( int i, int j){ return *std::min_element( cbegin()+i, cbegin()+j);}
+    /// Minimum of samples [i, j).
+    int GetMin(int i, int j) { return *std::min_element(cbegin() + i, cbegin() + j);}
 
-    int GetMaxIndex(){ return std::max_element( cbegin(), cend()) - cbegin(); }
+    /// Index of the maximum sample.
+    int GetMaxIndex() { return std::max_element(cbegin(), cend()) - cbegin(); }
 
-    int GetMinIndex(){ return std::max_element( cbegin(), cend()) - cbegin(); }
+    /// Index of the minimum sample.
+    int GetMinIndex() { return std::max_element(cbegin(), cend()) - cbegin(); }
 
 private:
 
@@ -117,8 +132,7 @@ private:
 
     int channel_id;
 
-    int sample_interval;
-        // time between two samples in ns.
+    int sample_interval;    ///< time between two samples in ns.
 
     uint32_t trig_time_tag;
 

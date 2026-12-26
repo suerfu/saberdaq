@@ -1,10 +1,17 @@
+/*
+    Exercises H5FileManager: creates groups with various path spellings (with and without leading or
+    trailing '/', nested paths), writes a 2-D dataset into two groups, and adds a string attribute
+    to a dataset and a 2x2 integer attribute to a group.
+
+    Writes test.hdf5 into the current directory; inspect it with e.g. `h5dump test.hdf5`.
+*/
 
 #include <iostream>
 using namespace std;
 
 #include "H5FileManager.h"
 
-int main( int argc, char* argv[] ){
+int main(int argc, char* argv[]) {
 
     // ============================================
     // Test creating various group structures
@@ -28,14 +35,14 @@ int main( int argc, char* argv[] ){
     // Write some data
     const int Nrow = 2;
     const int Ncol = 10;
-    unsigned int dims[2] = { Nrow, Ncol};
-    float* voltage = new float[ dims[0]*dims[1] ];
-    for( unsigned int i=0; i<dims[0]; i++){
-        for( unsigned int j = 0; j<dims[1]; j++){
-            voltage[ j+i*dims[1] ] = i+0.1*j;
+    unsigned int dims[2] = {Nrow, Ncol};
+    float* voltage = new float[dims[0] * dims[1]];
+    for (unsigned int i = 0; i < dims[0]; i++) {
+        for (unsigned int j = 0; j < dims[1]; j++) {
+            voltage[j + i * dims[1]] = i + 0.1 * j;
         }
     }
-    man->WriteData<float>( voltage, "/dir0/voltage0", H5::PredType::NATIVE_FLOAT, 2, dims );
+    man->WriteData<float>(voltage, "/dir0/voltage0", H5::PredType::NATIVE_FLOAT, 2, dims);
 
     //map<string, vector<string/*const char**/>> str_attr;
     //str_attr["str1"].push_back("Hello World! ");
@@ -48,23 +55,23 @@ int main( int argc, char* argv[] ){
     //for( int i=0; i<3; i++)
         //cout << str_attr["str1"][i] << '\t' << (void*) str_attr["str1"][i].c_str() << endl;
 
-    man->WriteData<float>( voltage, "/dir10/dir11/voltage0", H5::PredType::NATIVE_FLOAT, 2, dims );
+    man->WriteData<float>(voltage, "/dir10/dir11/voltage0", H5::PredType::NATIVE_FLOAT, 2, dims);
 
     //for( int i=0; i<3; i++)
         //cout << str_attr["str1"][i] << '\t' << (void*) str_attr["str1"][i].c_str() << endl;
 
+    // A 4-element vector stored as a 2x2 matrix attribute.
     vector<int> int_attr;
-    int_attr.push_back( 1 );
-    int_attr.push_back( 2 );
-    int_attr.push_back( 3 );
-    int_attr.push_back( 3 );
-    
-    unsigned int dim[2] = {2,2};
-    man->AddAttribute<int>( "/dir10", "test_attr_w_rank", int_attr, H5::PredType::NATIVE_INT, 2, dim );
+    int_attr.push_back(1);
+    int_attr.push_back(2);
+    int_attr.push_back(3);
+    int_attr.push_back(3);
+
+    unsigned int dim[2] = {2, 2};
+    man->AddAttribute<int>("/dir10", "test_attr_w_rank", int_attr, H5::PredType::NATIVE_INT, 2, dim);
 
     cout << "File Size: " << man->GetFileSize() << endl;
     man->CloseFile();
 
     return 0;
 }
-

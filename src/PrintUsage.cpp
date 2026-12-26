@@ -1,9 +1,13 @@
+// PrintUsage.cpp
+// Implements PrintUsage(): the help text for the command-line options that saberdaq adds on top
+// of the generic polaris options.
+
 #include <iostream>
 #include "PrintUsage.h"
 
 using namespace std;
 
-void PrintUsage(){
+void PrintUsage() {
     cout << "saberdaq-specific options:\n";
     cout << "    --comment\t\tquoted string to go together with the hdf5 output file\n";
     cout << "    -e, --event [N]\tnumber of events to record\n";

@@ -1,5 +1,8 @@
+// SaberGraphics: polaris module that streams events over TCP to the Python live monitor
+// and event viewer. See the class documentation below for configuration and wire format.
+
 #ifndef SABERGRAPHICS_H
-    #define SABERGRAPHICS_H 1
+#define SABERGRAPHICS_H 1
 
 #include "plrsStateMachine.h"
 #include "SaberDAQData.h"
@@ -29,50 +32,68 @@
 /// The JSON header describes the boards in order; for each board the samples follow as a
 /// uint16 matrix [channel][sample] for the enabled channels (12-bit ADC values, as stored
 /// in the HDF5 files). See python/saberview/stream.py.
-
+///
+/// Threading: everything runs in the module's own thread; the sockets are non-blocking, so
+/// a slow or stuck client never holds up the data flow (it just skips events).
 class SaberGraphics : public plrsStateMachine {
 
 public:
 
-    SaberGraphics( plrsController* c);
+    SaberGraphics(plrsController* c);
 
+    /// Closes the server and all client connections.
     ~SaberGraphics();
 
 protected:
 
+    /// Reads the settings, opens the TCP server and passes on the template event.
     void Configure();
 
+    /// Passes on the remaining events and closes the server.
     void Deconfigure();
 
+    /// Called repeatedly during the run: accepts new clients, publishes and passes on one
+    /// event, and sends pending bytes to the clients.
     void Run();
 
+    /// Handles the commands "pause" and "go".
     void CommandHandler();
 
 private:
 
+    /// One connected viewer.
     struct Client {
         int fd;
         std::string out;    // bytes waiting to be sent
         size_t sent;        // bytes of out already sent
     };
 
+    /// Returns the ID of the module to send data to (next_module, or next); loop-back to this
+    /// module if missing or invalid. The result is cached.
     int GetNextModuleID();
 
+    /// Opens the non-blocking listening socket. Returns false (after printing why) on failure.
     bool OpenServer();
 
+    /// Closes the listening socket and all client connections.
     void CloseServer();
 
+    /// Accepts all pending connections.
     void AcceptClients();
 
+    /// Sends as much pending data to each client as the socket accepts; drops broken clients.
     void FlushClients();
 
-    void Publish( SaberDAQData* data );
+    /// Queues the event for every idle client, unless paused, nobody is idle, or the last
+    /// event was sent less than update_interval ago.
+    void Publish(SaberDAQData* data);
 
-    std::string Encode( SaberDAQData* data );
+    /// Encodes the event in the wire format described above.
+    std::string Encode(SaberDAQData* data);
 
-    int next_addr;
+    int next_addr;      ///< cached ID of the next module; -1 if not yet determined
 
-    int listen_fd;
+    int listen_fd;      ///< listening socket; -1 if not open
 
     std::vector<Client> clients;
 
@@ -90,11 +111,11 @@ private:
 };
 
 
+/// Factory function used by polaris to create the module.
+extern "C" SaberGraphics* create_SaberGraphics(plrsController* c);
 
-extern "C" SaberGraphics* create_SaberGraphics( plrsController* c);
-
-
-extern "C" void destroy_SaberGraphics( SaberGraphics* p);
+/// Factory function used by polaris to destroy the module.
+extern "C" void destroy_SaberGraphics(SaberGraphics* p);
 
 
 #endif

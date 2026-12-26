@@ -1,5 +1,16 @@
+// SaberDAQData: the data object passed between the saberdaq polaris modules.
+//
+// One object holds one event: the raw readout of every enabled V1720 board (one
+// SaberBoardRawData per board), together with the board and trigger configuration and some
+// run information (time stamp, event index, comment, ...). The DAQ module allocates a fixed
+// set of these objects and they circulate through the module chain; their buffers are
+// re-used for every event.
+//
+// An object without board data (IsHeader() true) is not an event: the DAQ sends one at the
+// end of the run to mark its end.
+
 #ifndef SABERDAQDATA_H
-    #define SABERDAQDATA_H 1
+#define SABERDAQDATA_H 1
 
 #include <ostream>
 #include <vector>
@@ -9,114 +20,105 @@
 #include "CAENV1720Parameter.h"
 
 
+/// One event (raw data of all boards) plus the configuration it was taken with.
 class SaberDAQData {
 
 public:
 
+    /// Default constructor. Creates an object without board data, i.e. a header / end-of-run marker.
     SaberDAQData();
-        //!< Default constructor
 
-    SaberDAQData( std::vector<CAENV1720Parameter> adc, CAENV1495Parameter trigger);
-        //!< Constructor from array of board parameters
+    /// Constructor from array of board parameters. Allocates one raw-data buffer per ADC
+    /// board, large enough for one event as configured.
+    SaberDAQData(std::vector<CAENV1720Parameter> adc, CAENV1495Parameter trigger);
 
-    SaberDAQData( const SaberDAQData& rhs);
-        //!< Copy constructor
+    /// Copy constructor. Copies only the board data and the trigger parameter.
+    SaberDAQData(const SaberDAQData& rhs);
 
-    ~SaberDAQData(){ ; };
-        //!< Destructor
+    /// Destructor
+    ~SaberDAQData() { ; };
 
+    /// Assignment operator. Copies only the board data and the trigger parameter.
     SaberDAQData& operator=(const SaberDAQData& rhs);
-        //!< Assignment operator
 
-    void AddBoardData( const SaberBoardRawData& b);
-        //!< Function to add raw data
+    /// Function to add raw data of one more board.
+    void AddBoardData(const SaberBoardRawData& b);
 
     CAENV1495Parameter GetTriggerParameter();
-    
-    void AddTriggerParameter( const CAENV1495Parameter& a);
-        //!< Function to add/change trigger parameter
-    
+
+    /// Function to add/change trigger parameter.
+    void AddTriggerParameter(const CAENV1495Parameter& a);
+
     vector<CAENV1720Parameter> GetADCParameters();
-    
-    void AddADCParameter( const CAENV1720Parameter& a);
 
-    virtual void Write( ostream& os);
-        //!< Function to write output directly to file
-        //!< Declared to be virtual so that header object can write differently
+    /// Function to append the parameters of one more ADC board.
+    void AddADCParameter(const CAENV1720Parameter& a);
 
-    unsigned int size(){ return board_data.size();}
-        //!< Returns number of boards recorded in this object.
+    /// Function to write the raw board data directly to file (all boards, headers included).
+    /// Declared to be virtual so that header object can write differently.
+    virtual void Write(ostream& os);
 
-    SaberBoardRawData& operator[]( unsigned int n);
-        //!< Element access operator. If argument exceeds vector length, will result in unpredictable behavior.
+    /// Returns number of boards recorded in this object.
+    unsigned int size() { return board_data.size();}
 
-    SaberBoardRawData GetBoardData( int n);
-        //!< Returns board data object. If argument exceeds vector length, will return default board data object.
-        
-    SaberBoardRawData* GetBoardDataPtr( int n);
-        //!< Returns a pointer to a board data object. If argument exceeds vector length, it will return 0 to indicate an error.
+    /// Element access operator. If argument exceeds vector length, will result in unpredictable behavior.
+    SaberBoardRawData& operator[](unsigned int n);
 
-    int GetNSignal( int min_dev);
+    /// Returns a copy of the board data object. If argument exceeds vector length, will
+    /// result in unpredictable behavior.
+    SaberBoardRawData GetBoardData(int n);
 
-    string GetVersion(){ return "1.0.0";}
+    /// Returns a pointer to a board data object. If argument exceeds vector length, it will
+    /// return 0 to indicate an error.
+    SaberBoardRawData* GetBoardDataPtr(int n);
+
+    /// Number of channels (summed over boards) whose waveform varies by more than min_dev
+    /// ADC counts. See SaberBoardRawData::GetNSignal().
+    int GetNSignal(int min_dev);
+
+    string GetVersion() { return "1.0.0";}
 
     // Function to set and retrieve the entire configuration file
     //
-    void SetConfig( string a){ config = a; }
+    void SetConfig(string a) { config = a; }
 
-    string GetConfig(){ return config; }
+    string GetConfig() { return config; }
 
     // Function to set and retrieve comment used in the run
     //
-    void SetComment( string a ){ comment = a; }
+    void SetComment(string a) { comment = a; }
 
-    string GetComment(){ return comment; }
+    string GetComment() { return comment; }
 
-    // Function to set and retrieve begin and end timestamp
+    // Function to set and retrieve the time stamp (Unix time in seconds, from the controller)
     //
-    void SetTimeStamp( uint32_t a ){ timestamp = a; }
-    
-    uint32_t GetTimeStamp(){ return timestamp; }
+    void SetTimeStamp(uint32_t a) { timestamp = a; }
 
-    void SetRandomTriggerPeriod( uint32_t a){ random_trigger_period = a; }
+    uint32_t GetTimeStamp() { return timestamp; }
 
-    uint32_t GetRandomTriggerPeriod(){ return random_trigger_period; }
+    // Function to set and retrieve the period and source ("fpga" or "software") of the
+    // periodic trigger
+    //
+    void SetRandomTriggerPeriod(uint32_t a) { random_trigger_period = a; }
 
-    void SetRandomTriggerSource( string a){ random_trigger_src = a; }
-    
-    string GetRandomTriggerSource(){ return random_trigger_src; }
+    uint32_t GetRandomTriggerPeriod() { return random_trigger_period; }
+
+    void SetRandomTriggerSource(string a) { random_trigger_src = a; }
+
+    string GetRandomTriggerSource() { return random_trigger_src; }
 
 
     // Functions related to header information
     //
 
-    bool IsHeader(){ return (board_data.size()==0); }
+    /// True if the object holds no board data (end-of-run marker or SaberDAQHeader).
+    bool IsHeader() { return (board_data.size() == 0); }
 
-    /*
-    uint32_t GetHeader(){
-        uint32_t val = 0;
-        if( header.size()>0 )
-            memcpy( &val, &header[0], sizeof( val ) );
-        return val;
-    }
+    // Sequential index of the event in the run, set by the DAQ module
+    //
+    void SetEventIndex(uint32_t a) { event_index = a; }
 
-    void CopyHeader( void* v, int bytes){
-        char* p = reinterpret_cast<char*>(v);
-        header.clear();
-        for( int i=0; i<bytes; i++){
-            header.push_back(p[i]);
-        }
-    }
-
-    void Write( ostream& os){
-        if( header.size()>0 )
-            os.write( &header[0], header.size() );
-    }
-    */
-
-    void SetEventIndex( uint32_t a){ event_index = a; }
-
-    uint32_t GetEventIndex(){ return event_index; }
+    uint32_t GetEventIndex() { return event_index; }
 
 private:
 
@@ -128,14 +130,14 @@ private:
 
     CAENV1495Parameter trigger_parameter;
 
-    /// Information for global headers, run time, etc.
-    
+    // Information for global headers, run time, etc.
+
     string comment;
 
     string config;
 
     uint32_t timestamp;
-    
+
     uint32_t random_trigger_period;
 
     uint32_t event_index;

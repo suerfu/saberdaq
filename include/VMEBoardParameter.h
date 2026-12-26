@@ -1,3 +1,12 @@
+/// \file VMEBoardParameter.h
+/// Declares VMEBoardParameter, the common base of the per-board parameter classes
+/// (CAENV1720Parameter, CAENV1495Parameter).
+///
+/// A parameter object holds everything needed to locate a board on the VME bus (optical link
+/// number, daisy-chain board number, VME base address) plus a status code and a queue of
+/// messages describing problems found while reading the configuration. Derived classes add the
+/// board-specific settings and the (de)serialization of those settings into a binary header.
+
 #ifndef VMEBOARDPARAMETER_H
     #define VMEBOARDPARAMETER_H 1
 
@@ -8,94 +17,102 @@
 
 using namespace std;
 
-/// Base class for accessing and controlling CAEN VME boards.
-//
-/// It has public interface GetHandle() to access handle that is used to identify the VME bridge used to access each board.
-class VMEBoardParameter{
+/// Base class for the parameters used to access and configure a CAEN VME board.
+///
+/// It stores how the board is reached (link number, board number in the daisy chain, VME base
+/// address) and an index that identifies the board within this program. The virtual methods for
+/// the binary header (GetVersion, GetHeaderSize, Serialize, Deserialize) are no-ops here and are
+/// overridden by the derived classes.
+class VMEBoardParameter {
 
 public:
 
-    VMEBoardParameter( );
-        //!< Constructor. Initialize handle with the argument.
-    
+    /// Constructor. Sets the base address to 0; derived classes set their own defaults.
+    VMEBoardParameter();
+
+    /// Destructor.
     virtual ~VMEBoardParameter();
-        //!< Destructor.
 
+    /// Returns the VME base address of the board.
     uint32_t GetBaseAddr();
-        //!< Returns current board base address.
-    
-    void SetBaseAddr( uint32_t s);
-        //!< Set board VME base address.
 
+    /// Sets the VME base address of the board.
+    void SetBaseAddr(uint32_t s);
+
+    /// Returns the number of the optical/USB link through which the board is reached.
     uint32_t GetLinkNumber();
-        //!< Returns link number for current board.
-    
-    void SetLinkNumber( uint32_t s);
-        //!< Set link number for current board.
-        
+
+    /// Sets the link number of the board.
+    void SetLinkNumber(uint32_t s);
+
+    /// Returns the board number in the daisy chain of the link.
+    /// A negative stored value (returned here as a large unsigned number) means no daisy chain.
     uint32_t GetBoardNumber();
-        //!< Returns current board number in daisy chain. Negative means no daisy chain is used.
-    
-    void SetBoardNumber( uint32_t s);
-        //!< Set board number.
 
-    uint32_t GetBoardIndex(){ return board_index;}
-        //!< Board index.
-        //!< This is different from board number which has physical meaning.
-        //!< This index is simply the index it was specified.
+    /// Sets the board number in the daisy chain.
+    void SetBoardNumber(uint32_t s);
 
-    void SetBoardIndex( uint32_t s){ board_index = s;}
-        //!< Sets board index.
-    
+    /// Returns the board index.
+    /// This is different from the board number, which has a physical meaning: the index is simply
+    /// the order in which the board was specified (e.g. board0, board1, ... in the config file).
+    uint32_t GetBoardIndex() { return board_index; }
 
+    /// Sets the board index.
+    void SetBoardIndex(uint32_t s) { board_index = s; }
+
+    /// Pops and returns the oldest accumulated status/error message, or "" if there is none.
     string GetMessage();
-        //!< Returns accumulated messages to report status and error.
 
+    /// Returns 0 if no error occurred. A negative value means an error and the program should stop.
     int GetStatus();
-        //!< Returns 0 if no error.
-        //!< Else program should be terminated.
 
+    /// Returns the version number of the binary header format of the parameter class.
     virtual uint32_t GetVersion();
-        //!< Returns the version number of current parameter class.
 
+    /// Returns the size of the binary header for the board parameters.
+    /// (Derived classes return it in 32-bit words; see the implementations.)
     virtual unsigned int GetHeaderSize();
-        //!< Return size of header for board parameter in number of bytes.
 
-    virtual void Serialize( char* p);
-        //!< Write the details of board parameters in raw binary format.
+    /// Writes the board parameters in raw binary format into the buffer p.
+    virtual void Serialize(char* p);
 
-    virtual void Deserialize( char* p, bool flip);
+    /// Reads the board parameters back from the raw binary buffer p.
+    /// flip: whether the byte order of the buffer must be swapped (not used by current implementations).
+    virtual void Deserialize(char* p, bool flip);
 
-    uint32_t FlipByteOrder( uint32_t );
+    /// Reverses the byte order of a 32-bit word.
+    uint32_t FlipByteOrder(uint32_t);
 
 protected:
 
+    /// Error status of the board. 0 - no error. negative - error.
     int status;
-        //!< Error status of the board. 0 - no error. negative - error.
 
-    queue< string > message_pipe;
-        //!< Accumulates error messages from the class and make them accessible to higher classes.
+    /// Accumulates error messages from the class and makes them accessible to higher classes.
+    queue<string> message_pipe;
 
-    
+    /// Number of the link (optical or USB connection of the VME bridge) the board is on.
+    /// By storing the link number, each board can be individually initialized.
     int32_t link_number;
-        //!< By storing the link number, each board can be individually initialized.
-    
+
+    /// Position of the board in the daisy chain of its link.
+    /// By storing the board number, each board can be individually initialized.
+    /// Negative number means no daisy chain is used.
+    /// Direct connection is considered as a daisy chain.
     int board_number;
-        //!< By storing the board number, each board can be individually initialized.
-        //!< Negative number means no daisy chain is used.
-        //!< Direct connection is considered as a daisy chain.
 
+    /// VME base address of the board.
+    /// It is protected so that derived classes can access it.
     uint32_t base_addr;
-        //!< VME base address of the board.
-        //!< It is protected so that derived classes can access.
 
+    /// Index of this board. Starts from 0.
     uint32_t board_index;
-        //!< Index of this board. Starts from 0.
 
 //    std::map< uint32_t, pair< string, uint32_t> > register_map;
 
-    void PushMessage( string msg ){
-        message_pipe.push( msg );
+    /// Appends a message to the queue read by GetMessage().
+    void PushMessage(string msg) {
+        message_pipe.push(msg);
     }
 };
 
