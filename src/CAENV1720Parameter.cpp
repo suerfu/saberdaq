@@ -488,8 +488,8 @@ unsigned int CAENV1720Parameter::GetHeaderSize() {
     int bytes = 0;
 
     // 5 words of header/version/model/base address, 4 numeric words per channel,
-    // 17 board-level words and the closing marker.
-    bytes += 5 + 4*8 + 17 + 1;
+    // 19 board-level words and the closing marker.
+    bytes += 5 + 4*8 + 19 + 1;
 
     // one length word plus one word per character for each channel label and name
     for (int i = 0; i < 8; i++) {
@@ -504,7 +504,7 @@ unsigned int CAENV1720Parameter::GetHeaderSize() {
 //     0xad1234ad, size in bytes, version, model, base address,
 //     8 x { threshold, tcrossthresh, dac, descriptor,
 //           label length, label chars..., name length, name chars... },
-//     17 board-level settings (see below), 0xad1234ad.
+//     19 board-level settings (see below), 0xad1234ad.
 // Strings are stored one character per word.
 void CAENV1720Parameter::Serialize(char* p) {
 
@@ -557,6 +557,8 @@ void CAENV1720Parameter::Serialize(char* p) {
     data.push_back(ext_fp_trigout);
     data.push_back(local_trig_enable);
     data.push_back(local_fp_trigout);
+    data.push_back(coin_level);         // since version 3
+    data.push_back(coin_window);        // since version 3
     data.push_back(0xad1234ad);
 
     int bytes_copied = 0;
@@ -588,7 +590,8 @@ void CAENV1720Parameter::Deserialize(ifstream& file) {
 
 // Inverse of Serialize. Older header versions are understood:
 // version 0 has no model word and no strings, version 1 adds the labels, version 2 adds the
-// model word and the names.
+// model word and the names, version 3 adds coin_level and coin_window at the end (older
+// headers keep the values already in this object).
 void CAENV1720Parameter::Deserialize(char* p, bool flip) {
 
     int offset = 0;
@@ -663,6 +666,11 @@ void CAENV1720Parameter::Deserialize(char* p, bool flip) {
     ext_fp_trigout = data[offset++];
     local_trig_enable = data[offset++];
     local_fp_trigout = data[offset++];
+
+    if (version >= 3) {
+        coin_level = data[offset++];
+        coin_window = data[offset++];
+    }
 }
 
 // Writes the settings as attributes of the group /adc_<board index>. Per-channel settings are

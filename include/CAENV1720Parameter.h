@@ -88,9 +88,9 @@ public:
     /// directory exist, the defaults are kept.
     void SetParamFromConfig(ConfigParser*, string s = "/module/daq/board0/");
 
-    /// Version of the binary header written by Serialize.
+    /// Version of the binary header written by Serialize (3: with coin_level and coin_window).
     uint32_t GetVersion() {
-        return 2;
+        return 3;
     }
 
     /// The model of the ADC board used.
