@@ -8,7 +8,11 @@
 using namespace std;
 
 VMEBoardParameter::VMEBoardParameter() {
+    status = 0;
+    link_number = 0;
+    board_number = 0;
     base_addr = 0x0;
+    board_index = 0;
 }
 
 VMEBoardParameter::~VMEBoardParameter() {;}
@@ -65,9 +69,7 @@ void VMEBoardParameter::Serialize(char* p) {}
 void VMEBoardParameter::Deserialize(char* p, bool flip_byte=false) {}
 
 // Reverses the order of the 4 bytes of a 32-bit word (big <-> little endian).
-// Note: this is defined as a free function, not as the member VMEBoardParameter::FlipByteOrder
-// declared in the header.
-uint32_t FlipByteOrder(uint32_t input) {
+uint32_t VMEBoardParameter::FlipByteOrder(uint32_t input) {
     uint32_t output;
     char* p = reinterpret_cast<char*>(&input);
     char* q = reinterpret_cast<char*>(&output);

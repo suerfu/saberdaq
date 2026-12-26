@@ -128,9 +128,8 @@ void CAENV1720::SetDAC(int i, uint32_t _dc) {
     while (!DACUpdated(i)) {;}
 }
 
-// Note: reads the DAC register of channel 0 regardless of i.
 uint32_t CAENV1720::GetDAC(int i) {
-    return ReadRegister(CHN_DAC);
+    return ReadRegister(CHN_DAC + (i%Nchan)*0x100);
 }
 
 // Bit 2 of the channel status register is 1 while the DAC is busy.
@@ -229,8 +228,11 @@ void CAENV1720::ConfigBuffer() {
     WriteRegister(BUFFER_ORG, param.buff_code);
 //    WriteRegister( POST_TRIG_SETTING, param.post_trig_sample/4 - 10);
 
-    // number of post trig sample will be 4* the value of the register
-    WriteRegister(POST_TRIG_SETTING, param.post_trig_sample/4 - 10);
+    // Npost = 4 * register value + a constant trigger latency; the 10 register units
+    // (40 samples) subtracted compensate for that latency. Write 0 rather than letting the
+    // subtraction wrap around for windows shorter than 40 samples.
+    uint32_t post_reg = param.post_trig_sample/4;
+    WriteRegister(POST_TRIG_SETTING, post_reg > 10 ? post_reg - 10 : 0);
 
     if (param.enable_custom_size)
         // event will consist of 4*Nloc samples.
@@ -285,11 +287,12 @@ void CAENV1720::SetSample(uint32_t pre, uint32_t post) {
     if (s < param.pre_trig_sample || s < param.post_trig_sample)
         std::cerr << "V1720::SetSample Pre/post trigger value too large.\n";
     else
-        // Note: because of the unconditional break only i = 0 is tested, so buff_code becomes
-        // 0x0A if s <= 1024 and stays 0 otherwise.
+        // smallest buffer (largest code) that still holds s samples; 0 (one buffer) otherwise.
         for (unsigned int i = 0; i < 10; i++) {
-            if (s <= (unsigned int)(1024<<i)) param.buff_code = (0x0A - i*0x01);
-            break;
+            if (s <= (unsigned int)(1024<<i)) {
+                param.buff_code = (0x0A - i*0x01);
+                break;
+            }
         }
 
     // after setting pre and post, call this method to update.
@@ -530,10 +533,9 @@ void CAENV1720::EnableLocalTrig(int ii, bool e) {
 }
 
 // Writes mask to TRIG_SRC_MASK as is and updates param from it.
-// Note: 0x8000 / 0x4000 test bits 15 / 14, not the software / external trigger bits 31 / 30.
 void CAENV1720::SetTrigSrcMask(uint32_t mask) {
-    param.sw_trig_enable = (mask&0x8000) != 0 ? true : false;
-    param.ext_trig_enable = (mask&0x4000) != 0 ? true : false;
+    param.sw_trig_enable = GetBit(mask, 31, 31) != 0 ? true : false;
+    param.ext_trig_enable = GetBit(mask, 30, 30) != 0 ? true : false;
     param.local_trig_enable = mask & 0xff;
     WriteRegister(TRIG_SRC_MASK, mask);
 }
@@ -599,10 +601,9 @@ bool CAENV1720::FPLocalTrigOutEnabled(int ii) {
 }
 
 // Writes mask to FRONT_PANEL_TRIGOUT as is and updates param from it.
-// Note: 0x8000 / 0x4000 test bits 15 / 14, not the software / external bits 31 / 30.
 void CAENV1720::SetFPTrigOutMask(uint32_t mask) {
-    param.sw_fp_trigout = (mask&0x8000) != 0 ? true : false;
-    param.ext_fp_trigout = (mask&0x4000) != 0 ? true : false;
+    param.sw_fp_trigout = GetBit(mask, 31, 31) != 0 ? true : false;
+    param.ext_fp_trigout = GetBit(mask, 30, 30) != 0 ? true : false;
     param.local_fp_trigout = mask & 0xff;
     WriteRegister(FRONT_PANEL_TRIGOUT, mask);
 }

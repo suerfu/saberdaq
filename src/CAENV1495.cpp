@@ -102,7 +102,9 @@ uint32_t CAENV1495::GetTriggerTime() {
     return GetBit(ReadRegister(REG_CTRL), 23, 30);
 }
 
-// Builds the whole control register from param. Bits [1:0] (run, reset) are left at 0.
+// Builds the whole control register from param. Bits [1:0] (run, reset) are left at 0, i.e.
+// the board is stopped and held in reset until the next StartBoard(); so a Set* method called
+// during a run stops the board.
 void CAENV1495::ConfigControlReg() {
     uint32_t data = 0x0;
     SetBit(&data, param.output_mode, 2, 3);

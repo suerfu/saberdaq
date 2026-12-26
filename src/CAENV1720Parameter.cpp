@@ -80,14 +80,14 @@ CAENV1720Parameter::CAENV1720Parameter() : VMEBoardParameter() {
     post_trig_sample = 1024;
     enable_custom_size = false;
 
-    // Note: because of the unconditional break only i = 0 is tested; with the 2048 samples above
-    // buff_code stays 0.
+    // smallest buffer (largest code) that still holds pre + post samples; 0 (one buffer) otherwise.
     buff_code =  0x00;
     uint32_t s = pre_trig_sample + post_trig_sample;
     for (unsigned int i = 0; i < 10; i++) {
-        if (s <= (uint32_t(1024)<<i))
+        if (s <= (uint32_t(1024)<<i)) {
             buff_code = (0x0A - i*0x01);
-        break;
+            break;
+        }
     }
 
     // ---- local channel setting ----
@@ -219,12 +219,11 @@ void CAENV1720Parameter::SetParamFromConfig(ConfigParser* p, string dir) {
     if (p->Find(wildch+"local_trigger_enable"))
         local_trig_enable = p->GetBool(wildch+"local_trigger_enable", false) ? 0xff : 0;
 
-    // Note: coin_level / coin_window are board-level settings but the wildcard is looked up in
-    // board*/channel*/, not in board*/.
-    coin_level = p->GetInt(wbdwch+"coin_level", coin_level);
+    // coincidence level and window are board-level settings
+    coin_level = p->GetInt(wildboard+"coin_level", coin_level);
     coin_level = p->GetInt(dir+"coin_level", coin_level);
 
-    coin_window = p->GetInt(wbdwch+"coin_window", coin_window);
+    coin_window = p->GetInt(wildboard+"coin_window", coin_window);
     coin_window = p->GetInt(dir+"coin_window", coin_window);
 
     if (p->Find(wbdwch+"fp_local_trigger_out_enable"))
@@ -470,9 +469,10 @@ uint32_t CAENV1720Parameter::GetEvtSizeInByte() {
     return GetEvtSizeInWord()*4;
 }
 
-// Note: divides by the number of enabled channels, which is 0 if no channel is enabled.
+// Returns 0 if no channel is enabled.
 uint32_t CAENV1720Parameter::GetChanSizeInSamp() {
-    return GetEvtSizeInSamp()/GetNChannelEnabled();
+    unsigned int n = GetNChannelEnabled();
+    return n == 0 ? 0 : GetEvtSizeInSamp()/n;
 }
 
 uint32_t CAENV1720Parameter::GetChanSizeInWord() {
@@ -695,7 +695,7 @@ void CAENV1720Parameter::ExportHDF5(H5FileManager* h5man) {
     h5man->AddAttribute("/"+board_name, "channel_nb_enabled", GetNChannelEnabled());
 
     // Event-level information
-    h5man->AddAttribute("/"+board_name, "nb_samples", GetEvtSizeInSamp()/GetNChannelEnabled());
+    h5man->AddAttribute("/"+board_name, "nb_samples", GetChanSizeInSamp());
     h5man->AddAttribute("/"+board_name, "nb_pre_trigger_sample", pre_trig_sample);
     h5man->AddAttribute("/"+board_name, "nb_post_trigger_sample", post_trig_sample);
 

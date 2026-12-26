@@ -131,7 +131,7 @@ protected:
 };
 
 template <class T>
-VMEBoard<T>::VMEBoard(int32_t h, T p) : param(p), handle(h) {
+VMEBoard<T>::VMEBoard(int32_t h, T p) : status(0), param(p), handle(h) {
     base_addr = param.GetBaseAddr();
     // calling abstract method in a constructor is not safe, since base constructor will be called first.
 }
@@ -191,8 +191,9 @@ uint32_t VMEBoard<T>::SetBit(uint32_t oval, int32_t nval, int l, int h) {
     }
 
     // mask has 0s over the field [low, high] and 1s elsewhere, to keep the other bits of oval.
+    // (A field ending at the top bit is handled separately: shifting by nbits is undefined.)
     uint32_t mask = 0;
-    if (high < nbits) mask = (((~0)<<(high+1))) | ~((~0)<<low);
+    if (high < nbits-1) mask = (((~0)<<(high+1))) | ~((~0)<<low);
     else mask = ~((~0)<<low);
     return (oval & mask) | (nval<<low);
 }

@@ -183,8 +183,6 @@ void CAENV1495Parameter::Deserialize(ifstream& file) {
 }
 
 // Inverse of Serialize. The markers are not checked.
-// Note: data[2] is the version word, so starting at offset 2 shifts every field by one
-// with respect to Serialize (base_addr receives the version, and so on).
 void CAENV1495Parameter::Deserialize(char* p, bool flip) {
 
     vector<uint32_t> data;
@@ -195,8 +193,8 @@ void CAENV1495Parameter::Deserialize(char* p, bool flip) {
         data.push_back(temp);
     }
 
-    // skip number of bytes and version.
-    int offset = 2;
+    // skip marker, number of bytes and version.
+    int offset = 3;
 
     base_addr = data[offset++];
     output_mode = static_cast<V1495_OMODE>(data[offset++]);

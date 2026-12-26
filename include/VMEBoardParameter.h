@@ -27,7 +27,8 @@ class VMEBoardParameter {
 
 public:
 
-    /// Constructor. Sets the base address to 0; derived classes set their own defaults.
+    /// Constructor. Sets status, link number, board number, base address and board index to 0;
+    /// derived classes set their own defaults.
     VMEBoardParameter();
 
     /// Destructor.
