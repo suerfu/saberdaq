@@ -5,6 +5,29 @@
 
 #include "CAENV1720.h"
 
+#include <chrono>
+#include <sstream>
+
+// Error message for a board that did not answer in time; tells which board by its base address.
+static string TimeoutMessage(uint32_t base_addr, const char* caller, const char* what, int ms) {
+    std::stringstream ss;
+    ss << "V1720 at 0x" << std::hex << base_addr << std::dec << ": " << caller << ": " << what
+       << " not reached within " << ms << " ms\n";
+    return ss.str();
+}
+
+bool CAENV1720::WaitBoardReady(const char* caller) {
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(READY_TIMEOUT_MS);
+    while (!BoardReady()) {
+        if (std::chrono::steady_clock::now() > deadline) {
+            status = -1;
+            PushMessage(TimeoutMessage(base_addr, caller, "board ready", READY_TIMEOUT_MS));
+            return false;
+        }
+    }
+    return true;
+}
+
 // The board is reset and then every group of registers is written from the parameter object.
 // (The VMEBoard base constructor only stores the handle and parameters; it cannot call the
 // virtual Initialize().)
@@ -119,13 +142,20 @@ uint32_t CAENV1720::GetTimeCrossThreshold(int i) {
     return ReadRegister(CHN_NSAMP_OVER_THRESH + (i%Nchan)*0x100);
 }
 
-// Writes the 16-bit DC offset of channel i, stores it in param, and busy-waits (without timeout)
-// until the channel reports that the DAC has been updated.
+// Writes the 16-bit DC offset of channel i, stores it in param, and waits (at most
+// DAC_TIMEOUT_MS) until the channel reports that the DAC has been updated.
 void CAENV1720::SetDAC(int i, uint32_t _dc) {
     uint32_t dc = _dc & 0xffff;         // DAC is 16 bit.
     WriteRegister(CHN_DAC+i*0x100, dc);
     param.channel_param[i].dac = dc;
-    while (!DACUpdated(i)) {;}
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(DAC_TIMEOUT_MS);
+    while (!DACUpdated(i)) {
+        if (std::chrono::steady_clock::now() > deadline) {
+            status = -1;
+            PushMessage(TimeoutMessage(base_addr, "SetDAC", "DAC update", DAC_TIMEOUT_MS));
+            return;
+        }
+    }
 }
 
 uint32_t CAENV1720::GetDAC(int i) {
@@ -425,11 +455,12 @@ V1720_RUNMODE CAENV1720::GetRunMode() {
     return param.runmode;
 }
 
-// Busy-waits (without timeout) for the board to be ready, writes the run mode, then sets the
-// run bit (ACQ_CON bit 2).
+// Waits (at most READY_TIMEOUT_MS) for the board to be ready, writes the run mode, then sets
+// the run bit (ACQ_CON bit 2). A board that does not become ready is not started.
 void CAENV1720::StartBoard() {
 
-    while (!BoardReady()) {;}
+    if (!WaitBoardReady("StartBoard"))
+        return;
 
     //std::cout<<" Starting board, available events: "<<GetNEvtStored()<<" VME status: "<<std::hex<<ReadRegister(0xEF04)<<std::endl;
 
@@ -481,16 +512,16 @@ void CAENV1720::SetEvtNumberBLT(uint32_t s) {
 // Reset / reinitialization
 // ============================================================================
 
-// Both busy-wait (without timeout) until the board reports ready again.
+// Both wait (at most READY_TIMEOUT_MS) until the board reports ready again.
 
 void CAENV1720::Reset() {
     uint32_t d = 0x01;  WriteRegister(SOFT_RESET, d);
-    while (!BoardReady()) {;}
+    WaitBoardReady("Reset");
 }
 
 void CAENV1720::SWClear() {
     uint32_t d = 0x01;  WriteRegister(SOFT_CLEAR, d);
-    while (!BoardReady()) {;}
+    WaitBoardReady("SWClear");
 }
 
 // ============================================================================

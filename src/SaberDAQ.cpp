@@ -354,6 +354,15 @@ void SaberDAQ::Configure() {
 
                 v1720.push_back(CAENV1720((citr->second).handle, param));
 
+                // the constructor resets and configures the board; a board that did not
+                // respond in time (see CAENV1720::GetMessage) cannot be used
+                if (v1720.back().GetStatus() < 0) {
+                    for (string m = v1720.back().GetMessage(); m != ""; m = v1720.back().GetMessage())
+                        Print(m, ERR);
+                    SetStatus(ERROR);
+                    return;
+                }
+
                 param.board_fw_roc = v1720.back().GetROCFirmware();
                 param.board_fw_amc = v1720.back().GetChannelAMCFirmware(0);
                 param_adc.push_back(param);
@@ -456,8 +465,16 @@ void SaberDAQ::StartDAQ() {
     for (std::vector<CAENV1495>::iterator itr = v1495.begin(); itr != v1495.end(); ++itr)
         itr->StartBoard();
 
-    for (std::vector<CAENV1720>::iterator itr = v1720.begin(); itr != v1720.end(); ++itr)
+    for (std::vector<CAENV1720>::iterator itr = v1720.begin(); itr != v1720.end(); ++itr) {
         itr->StartBoard();
+        if (itr->GetStatus() < 0) {
+            // not ready within the timeout: the board was not started
+            for (string m = itr->GetMessage(); m != ""; m = itr->GetMessage())
+                Print(m, ERR);
+            SetStatus(ERROR);
+            return;
+        }
+    }
 
     // Boards in FIRST_TRIG_CON run mode start acquiring at the first trigger they receive.
     if (ext_trig_to_start)

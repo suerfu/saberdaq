@@ -70,7 +70,8 @@ public:
     // ---- DC offset of channel n ----
 
     /// DC offset. First arg is channel number and second is DC offset in 16-bit number.
-    /// Blocks until the DAC reports that it has been updated.
+    /// Waits until the DAC reports that it has been updated, at most DAC_TIMEOUT_MS; after
+    /// that the board status is set to -1 and a message is queued (see GetMessage).
     void SetDAC(int i, uint32_t a);
 
     /// Returns 16-bit DC offset.
@@ -169,6 +170,8 @@ public:
     V1720_RUNMODE GetRunMode();
 
     /// Waits until the board is ready, then starts acquisition with the stored run mode.
+    /// If the board is not ready within READY_TIMEOUT_MS it is not started: the board status
+    /// is set to -1 and a message is queued (see GetMessage).
     void StartBoard();
 
     /// Start board using specified run mode.
@@ -191,10 +194,12 @@ public:
 
     // ---- re-initialize ----
 
-    /// Resets all registers to factory default value and waits until the board is ready.
+    /// Resets all registers to factory default value and waits until the board is ready
+    /// (at most READY_TIMEOUT_MS; on timeout the status is set to -1 and a message queued).
     void Reset();
 
-    /// Clears the event buffers and waits until the board is ready.
+    /// Clears the event buffers and waits until the board is ready
+    /// (at most READY_TIMEOUT_MS; on timeout the status is set to -1 and a message queued).
     void SWClear();
 
     // ---- trigger source for data acquisition ----
@@ -260,10 +265,21 @@ public:
     /// Returns true if all LVDS front-panel IOs are outputs (read from the register).
     bool GetLVDSDirection();
 
+    /// Longest wait for the board to report ready (ACQ_STATUS bit 8: PLL and ADCs
+    /// synchronised), in ms. It normally takes a few ms.
+    static const int READY_TIMEOUT_MS = 2000;
+
+    /// Longest wait for a channel DAC to finish updating (channel status bit 2), in ms.
+    static const int DAC_TIMEOUT_MS = 1000;
+
 private:
 
     /// number of maximum channels.
     static const int Nchan = 8;
+
+    /// Waits until BoardReady(), at most READY_TIMEOUT_MS. Returns false on timeout, after
+    /// setting the status to -1 and queueing a message naming `caller`.
+    bool WaitBoardReady(const char* caller);
 
     /// This method calls all Config*** methods to update register with value specified by param
     /// member variable.
