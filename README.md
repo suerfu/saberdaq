@@ -307,6 +307,8 @@ Tests: `python3 python/test_saberview.py`.
 `saberdaq-web.py` is the event viewer as a web page. A small server, made with the Python
 standard library only, does the same analysis as `saberdaq-viewer.py`: the same pulse finders,
 overlays (built-in and your own) and settings. The browser plots the result interactively.
+[python/WEBVIEWER-ARCHITECTURE.md](python/WEBVIEWER-ARCHITECTURE.md) shows how its parts
+work together, with diagrams.
 
 ```
 python3 python/saberdaq-web.py data/                  # then open http://localhost:8050
