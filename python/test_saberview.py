@@ -14,11 +14,14 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import numpy as np                                      # noqa: E402
 
-from saberview.pulse import analyze, baseline_window    # noqa: E402
+from saberview.pulse import analyze, baseline_window, find_baseline    # noqa: E402
 from saberview.stream import MAGIC, decode, read_message, LiveClient    # noqa: E402
 
 
-def synthetic(n=2500, pre=250, base=3980.0, amp=500.0, tau=250.0, rise=20.0, noise=1.5, pol=-1, seed=1):
+def synthetic(n=2500, pre=250, base=3980.0, amp=500.0, tau=250.0, rise=20.0, noise=1.5, pol=-1,
+              seed=1):
+    """Integer waveform with one NaI-like pulse (rise and decay times in ns) starting at sample
+    `pre`, plus Gaussian noise."""
     rng = np.random.default_rng(seed)
     t = (np.arange(n) - pre) * 4.0
     shape = np.where(t > 0, np.exp(-t / tau) - np.exp(-t / rise), 0.0)
@@ -55,7 +58,8 @@ class TestPulse(unittest.TestCase):
         self.assertGreater(p.rise_time, 10)
         self.assertLess(p.rise_time, 80)
         self.assertFalse(p.saturated)
-        self.assertAlmostEqual(p.cumulative[-1], p.total_integral + np.sum(p.signal[:p.baseline_end]) * 4,
+        self.assertAlmostEqual(p.cumulative[-1],
+                               p.total_integral + np.sum(p.signal[:p.baseline_end]) * 4,
                                delta=1e-6 * abs(p.cumulative[-1]) + 1e-6)
 
     def test_polarity_detection(self):
@@ -78,6 +82,28 @@ class TestPulse(unittest.TestCase):
         self.assertEqual(baseline_window(2500, 20), 250)
         self.assertEqual(baseline_window(2500, None), 250)
         self.assertEqual(baseline_window(50, None), 16)
+
+    def test_robust_baseline_pulse_in_head(self):
+        # a pulse inside the pre-trigger samples pulls the plain head mean down
+        w = synthetic() + synthetic(pre=60, amp=150, noise=0.0, base=0.0)
+        plain = find_baseline(w, 250, robust=False)
+        robust = find_baseline(w, 250, robust=True)
+        self.assertLess(plain.value, 3975)
+        self.assertEqual(robust.source, "full record")
+        self.assertAlmostEqual(robust.value, 3980, delta=1.0)
+        p = analyze(w, 4.0, pre_trigger=250, polarity=-1)
+        self.assertEqual(p.baseline_source, "full record")
+        self.assertAlmostEqual(p.amplitude, 500, delta=10)
+
+    def test_robust_baseline_clean_head(self):
+        # a clean head is used as it is, also when a large pulse follows
+        for amp in (500, 3000):
+            w = synthetic(amp=amp)
+            robust = find_baseline(w, 250, robust=True, polarity=-1)
+            plain = find_baseline(w, 250, robust=False)
+            self.assertEqual(robust.source, "head", amp)
+            self.assertEqual(robust.value, plain.value)
+            self.assertEqual(robust.rms, plain.rms)
 
 
 class TestStream(unittest.TestCase):
@@ -195,13 +221,16 @@ class TestFFT(unittest.TestCase):
                     sine = 2000 + 20 * np.sin(2 * np.pi * 5e6 * t + k)
                     noise = 2000 + 3.0 * rng.normal(size=t.size)
                     g.create_dataset(f"event_{k}", data=np.round([sine, noise]).astype(np.uint16))
-            out = subprocess.run([sys.executable, script, path], capture_output=True, text=True, check=True).stdout
+            out = subprocess.run([sys.executable, script, path], capture_output=True, text=True,
+                                 check=True).stdout
             a = np.loadtxt(out.splitlines())
             f, sine, noise = a[:, 0], a[:, 1], a[:, 2]
             self.assertAlmostEqual(f[np.argmax(sine)], 5e6, delta=f[1])
             variance = 9 + 1 / 12                               # white noise + quantisation
-            self.assertAlmostEqual(np.median(noise[1:]), np.sqrt(variance / 125e6), delta=0.05 * np.sqrt(variance / 125e6))
-            self.assertAlmostEqual(np.sum(noise ** 2) * f[1], variance, delta=0.05 * variance)   # Parseval
+            density = np.sqrt(variance / 125e6)
+            self.assertAlmostEqual(np.median(noise[1:]), density, delta=0.05 * density)
+            # Parseval
+            self.assertAlmostEqual(np.sum(noise ** 2) * f[1], variance, delta=0.05 * variance)
 
 
 class TestRate(unittest.TestCase):
@@ -253,7 +282,8 @@ class TestPlugins(unittest.TestCase):
         c = self.ctx()
         run(self.reg, c)
         p = analyze(c.samples, 4.0, 250, -1)
-        for f in ("baseline", "amplitude", "start", "end", "integral", "rise_time", "fall_time", "mean_time"):
+        for f in ("baseline", "amplitude", "start", "end", "integral", "rise_time", "fall_time",
+                  "mean_time"):
             self.assertEqual(getattr(c.pulse, f), getattr(p, f), f)
 
     def test_all_finders_and_overlays(self):
@@ -297,6 +327,72 @@ class TestPlugins(unittest.TestCase):
         peaks = c.results["multiple pulses"]["peaks"]
         self.assertEqual(len(peaks), 2)
         self.assertTrue(1200 < peaks[1] < 1230)     # onset at 1200, peak ~14 samples later
+
+    def test_onset_ignores_later_larger_pulse(self):
+        from saberview.plugin import run
+        w = synthetic(amp=200) + synthetic(pre=1500, amp=1000, noise=0.0, base=0.0)
+        run(self.reg, c := self.ctx(w))
+        self.assertGreater(c.pulse.peak_time, 1400 * 4)        # threshold: the larger pulse
+        self.reg.set_finder("onset")
+        run(self.reg, c := self.ctx(w))
+        self.assertTrue(c.pulse.found)
+        self.assertAlmostEqual(c.pulse.amplitude, 200, delta=10)
+        self.assertLess(abs(c.pulse.extra["onset_from_trigger_ns"]), 20)
+        self.assertNotIn("earlier_onset_ns", c.pulse.extra)
+        self.assertEqual(c.pulse.end - c.pulse.start, 508)      # 32 ns lead + 2000 ns
+
+    def test_onset_earlier_pulse(self):
+        from saberview.plugin import run
+        self.reg.set_finder("onset")
+        # 40 ADC: above early_threshold (30), below 10% of the main pulse
+        w = synthetic(pre=220, amp=40, noise=0.0, base=0.0) + synthetic(pre=260, amp=600)
+        run(self.reg, c := self.ctx(w))
+        e = c.pulse.extra
+        self.assertLess(abs(e["onset_ns"] - 260 * 4), 20)
+        self.assertLess(abs(e["earlier_onset_ns"] - 220 * 4), 30)      # crosses 30 of 40 ADC
+        self.assertLess(c.pulse.start * 4, e["earlier_onset_ns"])
+
+    def test_onset_noise_only(self):
+        from saberview.plugin import run
+        self.reg.set_finder("onset")
+        rng = np.random.default_rng(5)
+        run(self.reg, c := self.ctx(np.round(2000 + rng.normal(0, 2, 2500)).astype(np.int32)))
+        self.assertFalse(c.pulse.found)
+
+    def test_quality_classes(self):
+        def run_quality(test, w):
+            run(test.reg, c := test.ctx(w))
+            return c.results["pulse quality"]
+
+        from saberview.plugin import run
+        self.reg.enable("pulse quality")
+        n = np.arange(2500)
+        rng = np.random.default_rng(3)
+        ringing = np.round(2000 + 40 * np.sin(n / 7.0) * np.exp(-np.abs(n - 300) / 400.0)
+                           + rng.normal(0, 1.5, 2500)).astype(np.int32)
+        cases = {
+            "good": synthetic(),
+            "no pulse": synthetic(amp=0),
+            "too small": synthetic(amp=5, noise=0.3),
+            "spike": synthetic(tau=8.0, rise=2.0),
+            "incomplete": np.clip(synthetic(amp=5000), 0, 4095),
+            "noise": ringing,
+        }
+        for finder in ("threshold", "onset"):
+            self.reg.set_finder(finder)
+            for expected, w in cases.items():
+                c = self.ctx(w)
+                self.assertEqual(run(self.reg, c), {})
+                r = c.results["pulse quality"]
+                self.assertEqual(r["class"], expected, (finder, expected, r))
+        self.assertIn("clipped", run_quality(self, cases["incomplete"])["flags"])
+
+        # pulse that began before the record: signal at its start
+        self.reg.set_finder("onset")
+        w = synthetic(pre=-20, amp=300, noise=0.0, base=0.0) + synthetic()
+        run(self.reg, c := self.ctx(w))
+        self.assertEqual(c.results["pulse quality"]["class"], "incomplete")
+        self.assertIn("baseline from full record", c.results["pulse quality"]["flags"])
 
     def test_params(self):
         from saberview.plugin import Param
@@ -375,7 +471,8 @@ class _Helper(Overlay):
 
     def test_template(self):
         from saberview.plugin import run
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "examples", "viewer_module_template.py")
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "examples",
+                            "viewer_module_template.py")
         self.assertEqual(self.reg.load_path(path), 2, self.reg.errors)
         self.reg.set_finder("median baseline")
         self.reg.enable("trapezoid filter")
@@ -414,7 +511,8 @@ class TestRender(unittest.TestCase):
         reg.register(BadDraw)
         for o in reg.names("overlay"):
             reg.enable(o)
-        w = Waveform(board=0, channel=0, samples=synthetic(), pre_trigger=250, polarity=-1, threshold=3950)
+        w = Waveform(board=0, channel=0, samples=synthetic(), pre_trigger=250, polarity=-1,
+                     threshold=3950)
         ev = Event(index=4, waveforms=[w], timestamp=1700000000, boards={0: {"counter": 4}})
         for disp in (Display(), Display(log=True, subtract=True, us=False, integral=False)):
             fig = Figure()

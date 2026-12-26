@@ -203,13 +203,24 @@ Analysis tab or menu:
   above (integral, rise time, ...) are then computed from them. Built in:
   `threshold` (the default: peak above `nsigma` x baseline rms, region extended until the
   signal is back at the noise level, so it includes slow scintillation tails),
-  `fixed window` (a fixed integration window relative to the trigger) and
-  `leading edge` (a fixed-length gate opened where the signal first crosses a threshold).
+  `fixed window` (a fixed integration window relative to the trigger),
+  `leading edge` (a fixed-length gate opened where the signal first crosses a threshold) and
+  `onset` (looks for the pulse that caused the trigger: the peak only in a window around the
+  trigger, the onset where the signal exceeds 10% of the peak, a fixed-length region from
+  there; it also notices a smaller pulse just before the main one).
+  All finders use a **robust baseline** by default (parameter `baseline`): the samples before
+  the trigger, unless they contain a signal (rms too large, or mean shifted towards the pulse
+  direction); then the mean of the samples near the median of the whole record. The info
+  panel says which one was used. The onset finder, the robust baseline and the `pulse quality`
+  overlay follow the NaI analysis of KamiokaGammaAnalysis (`kamioka_nai`).
 - **Overlays** (any number) compute more, draw on the plot and add lines to the info panel.
   Built in: `moving average`, `multiple pulses` (pile-up / afterpulses), `CFD time`
   (constant-fraction timing), `decay time fit` (exponential fit of the tail), `PSD
-  prompt/total` (pulse shape discrimination) and `window integrals` (up to three windows
-  relative to the trigger).
+  prompt/total` (pulse shape discrimination), `window integrals` (up to three windows
+  relative to the trigger) and `pulse quality`, which classifies the waveform as good, no
+  pulse, noise (ringing), too small, spike or incomplete (began before the record, or
+  clipped). Its default limits are those of the Kamioka NaI(Tl) detector; set `clip_level`
+  to the level where your amplifier clips (400 ADC there) to catch clipped pulses.
 
 Click a module's name in the Analysis tab to see its description and change its parameters
 (they apply at once). From the command line:
