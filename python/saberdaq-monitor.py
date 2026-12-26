@@ -126,8 +126,11 @@ class Monitor:
             for w in ev.waveforms:
                 key = (w.board, w.channel)
                 if key not in self.keys:
+                    shown = self.current_key()
                     self.keys.append(key)
                     self.keys.sort()
+                    if shown is not None:
+                        self.sel = self.keys.index(shown)   # keep showing the same channel
 
                 # only waveforms with a pulse go into the histograms
                 info = analyze(w.samples, w.sampling_ns, w.pre_trigger, w.polarity)

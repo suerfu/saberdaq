@@ -27,7 +27,7 @@ def update(frame):
     """Redraw the animated plot for event number ``frame`` (FuncAnimation callback).
 
     Uses the figure objects (ax, waveform1, waveform2, baseline1, sigma1, sigma2, baseline_mask1, pbox,
-    sbox), the reader and the run parameters (xdata, pre_trigger_sample, window, count_to_us) as globals.
+    sbox), the reader and the run parameters (xdata, pre_trigger_sample, window) as globals, set by main().
 
     Returns:
         The artists that were updated, for blitting.
@@ -85,7 +85,7 @@ def update(frame):
                 end += 1
                 min0 = np.min(proc_wfm[beg:end])
                 max0 = np.max(proc_wfm[beg:end])
-                xbox = np.asarray([beg, beg, end, end, beg]) * count_to_us
+                xbox = np.asarray([beg, beg, end, end, beg])     # x axis: sample index
                 pbox.set_data(xbox, [min0, max0, max0, min0, min0])
                 # print( "AWMT = {}".format(ps.GetAWMT(proc_wfm[beg:end]) ) )
             else:
@@ -103,7 +103,7 @@ def update(frame):
                     send += 1
                     min1 = np.min(proc_wfm[sbeg:send])
                     max1 = np.max(proc_wfm[sbeg:send])
-                    xbox = np.asarray([sbeg, sbeg, send, send, sbeg]) * count_to_us
+                    xbox = np.asarray([sbeg, sbeg, send, send, sbeg])
                     sbox.set_data(xbox, [min1, max1, max1, min1, min1])
                 else:
                     sbox.set_data([], [])
@@ -158,6 +158,10 @@ def update(frame):
 def main():
     """Parse the command line, open the file and show the events statically or as an animation."""
 
+    # update() (the animation callback) reads these as globals
+    global reader, ax, xdata, pre_trigger_sample, window, \
+        waveform1, waveform2, baseline1, sigma1, sigma2, baseline_mask1, pbox, sbox
+
     parser = argparse.ArgumentParser(description="Process a file with a specified range.")
     parser.add_argument("--event", type=int, nargs='+', default=[],
                         help="Display selected events statically (use -- to mark the end of the list)")
@@ -199,6 +203,7 @@ def main():
     if len(args.event) != 0:
 
         fig, ax = plt.subplots(len(args.event), 1, figsize=(12, 8), sharex='col')
+        ax = np.atleast_1d(ax)      # a single Axes (not an array) when there is one event
 
         xdata = np.arange(0, nb_samples) * count_to_us  # time in us
 
@@ -206,7 +211,7 @@ def main():
 
         for n, eventID in enumerate(args.event):
 
-            if eventID > nb_events:
+            if eventID >= nb_events:
                 print(f"{eventID} exceeds the maximum eventID. Skipping...")
                 continue
 
@@ -271,7 +276,7 @@ def main():
                             min1 = np.min(raw_wfm[sbeg:send])
                             max1 = np.max(raw_wfm[sbeg:send])
                             xbox = np.asarray([sbeg, sbeg, send, send, sbeg]) * count_to_us
-                            sbox, = ax[0].plot(xbox, [min1, max1, max1, min1, min1],
+                            sbox, = ax[n].plot(xbox, [min1, max1, max1, min1, min1],
                                                lw=1, color='g', linestyle=':')
 
         plt.show()
@@ -323,7 +328,7 @@ def main():
         frame = range(begin, end) if args.random == False else np.random.randint(begin, end, nb_events)
 
         if len(frame) == 1:
-            update(frames[0])
+            update(frame[0])
         else:
             ani = FuncAnimation(fig, update, frames=frame, interval=intval, blit=True)
             # ani = FuncAnimation(fig, update, frames=range(begin, end), fargs=(text,), interval=intval,

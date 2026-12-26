@@ -293,26 +293,29 @@ def build_pulse(samples, sampling_ns: float, baseline_end: int, baseline: float,
     if seg is not None:
         integral = float(np.sum(seg) * dt)
 
-        # 10% and 90% crossings, interpolated: the last ones before the peak ...
-        lo, hi = 0.1 * amplitude, 0.9 * amplitude
-        lead = signal[:ipeak + 1]
-        i10 = np.nonzero(lead < lo)[0]
-        i90 = np.nonzero(lead < hi)[0]
-        if len(i10) and len(i90):
-            a, b = int(i10[-1]), int(i90[-1])
-            t10 = _crossing(a, lead[a], lead[a + 1], lo)
-            t90 = _crossing(b, lead[b], lead[b + 1], hi)
-            rise = (t90 - t10) * dt
+        # rise and fall times only for a pulse above the baseline (a region below it has no
+        # crossings to look for)
+        if amplitude > 0:
+            # 10% and 90% crossings, interpolated: the last ones before the peak ...
+            lo, hi = 0.1 * amplitude, 0.9 * amplitude
+            lead = signal[:ipeak + 1]
+            i10 = np.nonzero(lead < lo)[0]
+            i90 = np.nonzero(lead < hi)[0]
+            if len(i10) and len(i90):
+                a, b = int(i10[-1]), int(i90[-1])
+                t10 = _crossing(a, lead[a], lead[a + 1], lo)
+                t90 = _crossing(b, lead[b], lead[b + 1], hi)
+                rise = (t90 - t10) * dt
 
-        # ... and the first ones after it
-        trail = signal[ipeak:]
-        j90 = np.nonzero(trail < hi)[0]
-        j10 = np.nonzero(trail < lo)[0]
-        if len(j10) and len(j90):
-            a, b = int(j90[0]), int(j10[0])
-            t90 = ipeak + _crossing(a - 1, trail[a - 1], trail[a], hi)
-            t10 = ipeak + _crossing(b - 1, trail[b - 1], trail[b], lo)
-            fall = (t10 - t90) * dt
+            # ... and the first ones after it
+            trail = signal[ipeak:]
+            j90 = np.nonzero(trail < hi)[0]
+            j10 = np.nonzero(trail < lo)[0]
+            if len(j10) and len(j90):
+                a, b = int(j90[0]), int(j10[0])
+                t90 = ipeak + _crossing(a - 1, trail[a - 1], trail[a], hi)
+                t10 = ipeak + _crossing(b - 1, trail[b - 1], trail[b], lo)
+                fall = (t10 - t90) * dt
 
         weights = np.clip(seg, 0, None)
         if weights.sum() > 0:

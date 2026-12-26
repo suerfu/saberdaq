@@ -83,7 +83,9 @@ class ChargeWindows(Overlay):
             text = getattr(self.p, name).strip()
             if not text:
                 continue
-            a, _, b = text.partition(":")
+            a, sep, b = text.partition(":")
+            if not sep:
+                raise ValueError(f"{name} = {text!r}: expected start:stop in ns")
             out.append((name, trig + float(a), trig + float(b)))
         return out
 

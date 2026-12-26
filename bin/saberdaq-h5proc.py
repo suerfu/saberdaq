@@ -194,13 +194,13 @@ def main():
     n_channels = len(args.channels)
 
     # The arrays below are the branch buffers: ROOT reads them on every tree.Fill().
-    # Per-channel quantities are arrays of length n_channels.
+    # Per-channel quantities are arrays of length n_channels; element i is channel args.channels[i].
 
     ###########################################
     # global - common across multiple channels
     #
-    configID = array('I', [0])    # geometrical configuration
-    runID = array('I', [0])    # run ID, in the case of calibration, it is the mass number of source
+    configID = array('H', [0])    # geometrical configuration (16 bit, as its branch)
+    runID = array('H', [0])    # run ID, in the case of calibration, it is the mass number of source
     eventID = array('I', [0])    # event index
     timestamp = array('L', [0])    # unsigned long from Unix OS
     ttt = array('I', [0])    # time tag from hardware
@@ -262,7 +262,7 @@ def main():
     #
     # Primary Pulse
     #
-    ppulseFlag = array('i', n_channels * [0])
+    ppulseFlag = array('i', n_channels * [0xff])
     # whether pulse starts from and returns to baseline
     ppulseHeight = array('f', n_channels * [0.0])
     ppulseIntegral = array('f', n_channels * [0.0])
@@ -276,7 +276,7 @@ def main():
 
     # Secondary Pulse
     #
-    spulseFlag = array('i', n_channels * [0])
+    spulseFlag = array('i', n_channels * [0xff])
     spulseHeight = array('f', n_channels * [0.0])
     spulseIntegral = array('f', n_channels * [0.0])
     spulseLen = array('i', n_channels * [0])
@@ -420,29 +420,29 @@ def main():
             # Iterate over different channels
             ##################################
 
-            for ch in args.channels:
+            for i, ch in enumerate(args.channels):
 
                 # Get unprocessed raw waveform and compute some basic quantities.
                 #
                 raw_wfm = event_data[ch]
 
-                rawFAMR[ch] = ps.GetFAMR(raw_wfm)
-                rawMax[ch] = np.max(raw_wfm)
-                rawMin[ch] = np.min(raw_wfm)
-                rawMaxLoc[ch] = np.argmax(raw_wfm)
-                rawMinLoc[ch] = np.argmin(raw_wfm)
+                rawFAMR[i] = ps.GetFAMR(raw_wfm)
+                rawMax[i] = np.max(raw_wfm)
+                rawMin[i] = np.min(raw_wfm)
+                rawMaxLoc[i] = np.argmax(raw_wfm)
+                rawMinLoc[i] = np.argmin(raw_wfm)
 
-                preTrigMean[ch] = np.mean(raw_wfm[:pre_trigger_sample-recede])
-                postTrigMean[ch] = np.mean(raw_wfm[-(pre_trigger_sample-recede):])
-                preTrigStd[ch] = np.std(raw_wfm[:pre_trigger_sample-recede])
-                postTrigStd[ch] = np.std(raw_wfm[-(pre_trigger_sample-recede):])
+                preTrigMean[i] = np.mean(raw_wfm[:pre_trigger_sample-recede])
+                postTrigMean[i] = np.mean(raw_wfm[-(pre_trigger_sample-recede):])
+                preTrigStd[i] = np.std(raw_wfm[:pre_trigger_sample-recede])
+                postTrigStd[i] = np.std(raw_wfm[-(pre_trigger_sample-recede):])
 
                 # Perform baseline finding
                 #
                 flag, proc_wfm, mask0, mask1, coeff = ps.BaselineFinder(raw_wfm, pre_trigger_sample)
 
                 # Set flag accordingly
-                blFlag[ch] = int(flag.value)
+                blFlag[i] = int(flag.value)
 
                 ######################################################################
                 # If at least one baseline is found, proceed to perform pulse-finding
@@ -467,38 +467,38 @@ def main():
 
                         baseline = np.polyval(coeff, xdata)
 
-                        blLen1[ch] = len(raw_wfm[mask0])
-                        blMean1[ch] = np.mean(raw_wfm[mask0])
-                        blStd1[ch] = np.std(raw_wfm[mask0])
+                        blLen1[i] = len(raw_wfm[mask0])
+                        blMean1[i] = np.mean(raw_wfm[mask0])
+                        blStd1[i] = np.std(raw_wfm[mask0])
 
-                        blLen2[ch] = len(raw_wfm[mask1])
-                        blMean2[ch] = np.mean(raw_wfm[mask1])
-                        blStd2[ch] = np.std(raw_wfm[mask1])
+                        blLen2[i] = len(raw_wfm[mask1])
+                        blMean2[i] = np.mean(raw_wfm[mask1])
+                        blStd2[i] = np.std(raw_wfm[mask1])
 
-                        blIntercept[ch] = coeff[1]
-                        blSlope[ch] = coeff[0]
+                        blIntercept[i] = coeff[1]
+                        blSlope[i] = coeff[0]
 
-                        wfmMax[ch] = np.max(proc_wfm)
-                        wfmMaxLoc[ch] = np.argmax(proc_wfm)
-                        wfmIntegral[ch] = np.trapezoid(proc_wfm[pre_trigger_sample-recede:])
-                        wfmAWMT[ch] = ps.GetAWMT(proc_wfm[pre_trigger_sample-recede:])
+                        wfmMax[i] = np.max(proc_wfm)
+                        wfmMaxLoc[i] = np.argmax(proc_wfm)
+                        wfmIntegral[i] = np.trapezoid(proc_wfm[pre_trigger_sample-recede:])
+                        wfmAWMT[i] = ps.GetAWMT(proc_wfm[pre_trigger_sample-recede:])
 
                     else:
 
                         baseline = 0*xdata + coeff[0]
 
-                        blLen1[ch] = len(raw_wfm[mask0])  # if mask0 is not None else 0
-                        if blLen1[ch] > 0:
-                            blMean1[ch] = np.mean(raw_wfm[mask0])  # if mask0 is not None else 0
-                            blStd1[ch] = np.std(raw_wfm[mask0])  # if mask0 is not None else 0
+                        blLen1[i] = len(raw_wfm[mask0])  # if mask0 is not None else 0
+                        if blLen1[i] > 0:
+                            blMean1[i] = np.mean(raw_wfm[mask0])  # if mask0 is not None else 0
+                            blStd1[i] = np.std(raw_wfm[mask0])  # if mask0 is not None else 0
 
-                        blLen2[ch] = len(raw_wfm[mask1])  # if mask1 is not None else 0
-                        if blLen2[ch] > 0:
-                            blMean2[ch] = np.mean(raw_wfm[mask1])  # if mask1 is not None else 0
-                            blStd2[ch] = np.std(raw_wfm[mask1])  # if mask1 is not None else 0
+                        blLen2[i] = len(raw_wfm[mask1])  # if mask1 is not None else 0
+                        if blLen2[i] > 0:
+                            blMean2[i] = np.mean(raw_wfm[mask1])  # if mask1 is not None else 0
+                            blStd2[i] = np.std(raw_wfm[mask1])  # if mask1 is not None else 0
 
-                        blIntercept[ch] = coeff[0]
-                        blSlope[ch] = 0
+                        blIntercept[i] = coeff[0]
+                        blSlope[i] = 0
 
                     mean = np.mean(proc_wfm[mask])
                     dev = np.std(proc_wfm[mask])
@@ -506,30 +506,30 @@ def main():
                     # Even if both baselines have been found, check for noise:
                     # a valid event has little overshoot below the baseline and FAMR above threshold.
                     #
-                    if np.min(proc_wfm) > -overshoot_threshold and rawFAMR[ch] > famr_threshold:
+                    if np.min(proc_wfm) > -overshoot_threshold and rawFAMR[i] > famr_threshold:
 
                         # Find primary pulse, within twice the pre-trigger length of the start.
                         # It is integrated over at least `window` samples.
                         pflag, beg, end = ps.PulseFinder(proc_wfm, threshold=dev, std=dev,
                                                          beg=0, end=2*pre_trigger_sample)
-                        ppulseFlag[ch] = int(pflag.value)
+                        ppulseFlag[i] = int(pflag.value)
                         end = max(end, beg+window)
 
                         if pflag != ps.PulseFlag.NOT_FOUND:
                             end += 1
-                            ppulseLen[ch] = end - beg
-                            ppulseBeginTime[ch] = beg
-                            ppulseHeight[ch] = np.max(proc_wfm[beg:end])
-                            ppulseIntegral[ch] = np.trapezoid(proc_wfm[beg:end])
-                            ppulsePeakTime[ch] = np.argmax(proc_wfm[beg:end])+beg
+                            ppulseLen[i] = end - beg
+                            ppulseBeginTime[i] = beg
+                            ppulseHeight[i] = np.max(proc_wfm[beg:end])
+                            ppulseIntegral[i] = np.trapezoid(proc_wfm[beg:end])
+                            ppulsePeakTime[i] = np.argmax(proc_wfm[beg:end])+beg
                             # if pflag != ps.PulseFlag.NO_HEAD:
-                            #    ppulseRiseTime[ch], _, _ = ps.GetRiseTime( proc_wfm[beg:end] )
+                            #    ppulseRiseTime[i], _, _ = ps.GetRiseTime( proc_wfm[beg:end] )
                             # if pflag == ps.PulseFlag.GOOD:
-                            #    ppulseFWHM[ch], _, _ = ps.GetFWHM( proc_wfm[beg-recede:end] )
+                            #    ppulseFWHM[i], _, _ = ps.GetFWHM( proc_wfm[beg-recede:end] )
                             # FWHM search has to be moved back a little, otherwise it will end up with an
                             # incomplete pulse. This is because the trigger point may be after 1/2 of the
                             # pulse amplitude. Do this only when the pulse is good.
-                            ppulseAWMT[ch] = ps.GetAWMT(proc_wfm[beg:end])
+                            ppulseAWMT[i] = ps.GetAWMT(proc_wfm[beg:end])
 
                         # Run pulse finding in the auxiliary region (after the primary pulse), with a
                         # higher threshold (5 sigma); keep pulses longer than min_length samples.
@@ -538,29 +538,29 @@ def main():
 
                             sflag, sbeg, send = ps.PulseFinder(proc_wfm, threshold=5*dev, std=dev,
                                                                beg=end, end=-1)
-                            spulseFlag[ch] = int(sflag.value)
+                            spulseFlag[i] = int(sflag.value)
 
                             if (sflag != ps.PulseFlag.NOT_FOUND) and send-sbeg > min_length:
                                 send += 1
-                                spulseLen[ch] = send - sbeg
-                                spulseBeginTime[ch] = sbeg
-                                spulseHeight[ch] = np.max(proc_wfm[sbeg:send])
-                                spulseIntegral[ch] = np.trapezoid(proc_wfm[sbeg:send])
-                                spulsePeakTime[ch] = np.argmax(proc_wfm[sbeg:send])
+                                spulseLen[i] = send - sbeg
+                                spulseBeginTime[i] = sbeg
+                                spulseHeight[i] = np.max(proc_wfm[sbeg:send])
+                                spulseIntegral[i] = np.trapezoid(proc_wfm[sbeg:send])
+                                spulsePeakTime[i] = np.argmax(proc_wfm[sbeg:send])+sbeg
                                 # if sflag != ps.PulseFlag.NO_HEAD:
-                                #    spulseRiseTime[ch], _, _ = ps.GetRiseTime( proc_wfm[sbeg:send] )
+                                #    spulseRiseTime[i], _, _ = ps.GetRiseTime( proc_wfm[sbeg:send] )
                                 # if sflag == ps.PulseFlag.GOOD:
-                                #    spulseFWHM[ch], _, _ = ps.GetFWHM( proc_wfm[sbeg:send] )
+                                #    spulseFWHM[i], _, _ = ps.GetFWHM( proc_wfm[sbeg:send] )
                                 # compute FWHM only when the pulse is complete
-                                spulseAWMT[ch] = ps.GetAWMT(proc_wfm[sbeg:send])
+                                spulseAWMT[i] = ps.GetAWMT(proc_wfm[sbeg:send])
 
                     # At this point, the pulse has failed the noise test. Set flags accordingly
                     #
                     else:
                         if np.min(proc_wfm) > -overshoot_threshold:
-                            blFlag[ch] += (1 << 3)
-                        if rawFAMR[ch] > famr_threshold:
-                            blFlag[ch] += (1 << 2)
+                            blFlag[i] += (1 << 3)
+                        if rawFAMR[i] > famr_threshold:
+                            blFlag[i] += (1 << 2)
 
             tree.Fill()
 
@@ -569,46 +569,46 @@ def main():
             # Set branch variables to default values for the next round.
             # blFlag will be set to proper value in each new iteration.
 
-            for ch in args.channels:
+            for i, ch in enumerate(args.channels):
 
-                blLen1[ch] = 0
-                blMean1[ch] = 0
-                blStd1[ch] = 0
+                blLen1[i] = 0
+                blMean1[i] = 0
+                blStd1[i] = 0
 
-                blLen2[ch] = 0
-                blMean2[ch] = 0
-                blStd2[ch] = 0
+                blLen2[i] = 0
+                blMean2[i] = 0
+                blStd2[i] = 0
 
-                blIntercept[ch] = 0
-                blSlope[ch] = 0
+                blIntercept[i] = 0
+                blSlope[i] = 0
 
-                wfmMax[ch] = 0
-                wfmMaxLoc[ch] = 0
-                wfmMin[ch] = 0
-                wfmMinLoc[ch] = 0
+                wfmMax[i] = 0
+                wfmMaxLoc[i] = 0
+                wfmMin[i] = 0
+                wfmMinLoc[i] = 0
 
-                wfmIntegral[ch] = 0
-                wfmAWMT[ch] = 0
+                wfmIntegral[i] = 0
+                wfmAWMT[i] = 0
 
-                ppulseFlag[ch] = 0xff
-                ppulseHeight[ch] = 0
-                ppulseIntegral[ch] = 0
-                ppulseLen[ch] = 0
-                ppulseBeginTime[ch] = 0
-                ppulseRiseTime[ch] = 0
-                ppulsePeakTime[ch] = 0
-                ppulseFWHM[ch] = 0
-                ppulseAWMT[ch] = 0
+                ppulseFlag[i] = 0xff
+                ppulseHeight[i] = 0
+                ppulseIntegral[i] = 0
+                ppulseLen[i] = 0
+                ppulseBeginTime[i] = 0
+                ppulseRiseTime[i] = 0
+                ppulsePeakTime[i] = 0
+                ppulseFWHM[i] = 0
+                ppulseAWMT[i] = 0
 
-                spulseFlag[ch] = 0xff
-                spulseHeight[ch] = 0
-                spulseIntegral[ch] = 0
-                spulseLen[ch] = 0
-                spulseBeginTime[ch] = 0
-                spulseRiseTime[ch] = 0
-                spulsePeakTime[ch] = 0
-                spulseFWHM[ch] = 0
-                spulseAWMT[ch] = 0
+                spulseFlag[i] = 0xff
+                spulseHeight[i] = 0
+                spulseIntegral[i] = 0
+                spulseLen[i] = 0
+                spulseBeginTime[i] = 0
+                spulseRiseTime[i] = 0
+                spulsePeakTime[i] = 0
+                spulseFWHM[i] = 0
+                spulseAWMT[i] = 0
 
         reader.Close()
 

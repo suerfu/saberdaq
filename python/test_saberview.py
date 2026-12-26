@@ -83,6 +83,16 @@ class TestPulse(unittest.TestCase):
         self.assertEqual(baseline_window(2500, None), 250)
         self.assertEqual(baseline_window(50, None), 16)
 
+    def test_region_below_baseline(self):
+        # a region given by a finder with no signal above the baseline: no rise/fall time
+        from saberview.pulse import build_pulse
+        x = np.full(100, 4000)
+        x[40:50] = 4010                     # undershoot of a negative pulse
+        p = build_pulse(x, 4.0, 20, 4000.0, 1.0, -1, 5.0, 40, 50)
+        self.assertIsNone(p.rise_time)
+        self.assertIsNone(p.fall_time)
+        self.assertEqual(p.amplitude, -10.0)
+
     def test_robust_baseline_pulse_in_head(self):
         # a pulse inside the pre-trigger samples pulls the plain head mean down
         w = synthetic() + synthetic(pre=60, amp=150, noise=0.0, base=0.0)
@@ -523,6 +533,91 @@ class TestRender(unittest.TestCase):
             self.assertIn("decay τ", info)
             self.assertIn("bad draw", r.errors)
             self.assertIn("ERROR draw", info)
+
+
+
+class TestSources(unittest.TestCase):
+
+    def test_parse_address(self):
+        from saberview.sources import parse_address
+        self.assertEqual(parse_address(":"), ("localhost", 6510))
+        self.assertEqual(parse_address(":7"), ("localhost", 7))
+        self.assertEqual(parse_address("h"), ("h", 6510))
+        self.assertEqual(parse_address("h:7"), ("h", 7))
+
+    def test_live_history_dropped(self):
+        """Events pushed out of the full history are counted, so that the viewer can keep its
+        position on the same event."""
+        import collections
+        from saberview.sources import LiveSource
+
+        class Client:
+            def __init__(self):
+                self.queue = []
+
+            def drain(self):
+                q, self.queue = self.queue, []
+                return q
+
+        def event(i):
+            a, b = socket.socketpair()
+            a.sendall(message(TestStream.BOARDS, TestStream().matrices(), index=i))
+            ev = decode(*read_message(b))
+            a.close()
+            b.close()
+            ev.arrival = 0.0
+            return ev
+
+        src = LiveSource.__new__(LiveSource)        # without connecting
+        from saberview.rate import TriggerRate
+        src.client, src.rate, src.rate_window = Client(), TriggerRate(), 5.0
+        src.history, src.arrivals, src.dropped = collections.deque(maxlen=5), collections.deque(), 0
+        src.client.queue = [event(i) for i in range(4)]
+        src.refresh()
+        self.assertEqual(src.dropped, 0)
+        src.client.queue = [event(i) for i in range(4, 7)]
+        src.refresh()
+        self.assertEqual(src.dropped, 2)
+        self.assertEqual([e.index for e in src.history], [2, 3, 4, 5, 6])
+
+
+class TestDataBrowser(unittest.TestCase):
+
+    def test_nested_folders_ids(self):
+        """The same file under two opened folders (one inside the other) gets two items."""
+        try:
+            import tkinter as tk
+            root = tk.Tk()
+        except Exception as e:
+            self.skipTest(f"no display: {e}")
+        root.withdraw()
+        from saberview.gui import DataBrowser
+
+        class App:
+            source = None
+            ask_folder = ask_file = staticmethod(lambda: None)
+
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                os.makedirs(os.path.join(d, "a", "b", "c"))
+                open(os.path.join(d, "a", "b", "c", "x.hdf5"), "w").close()
+                b = DataBrowser(root, App())
+
+                def expand(iid):
+                    b.tree.focus(iid)
+                    b.on_open_node()
+                    return b.tree.get_children(iid)
+
+                ra = b.add_folder(os.path.join(d, "a"))
+                (c1,) = expand(expand(ra)[0])
+                (x1,) = expand(c1)
+                rb = b.add_folder(os.path.join(d, "a", "b"))
+                (c2,) = expand(rb)
+                (x2,) = expand(c2)
+                self.assertNotEqual(x1, x2)
+                self.assertEqual(b.nodes[x1], b.nodes[x2])
+        finally:
+            root.destroy()
 
 
 if __name__ == "__main__":

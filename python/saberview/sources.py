@@ -114,6 +114,8 @@ class LiveSource:
         self.rate = TriggerRate(window=rate_window)
         self.rate_window = rate_window
         self.arrivals = collections.deque()     # (arrival time, event index) of recent events
+        self.dropped = 0        # events pushed out of the front of the history so far: an
+                                # event at position k is at k - (increase of dropped) later
 
     def refresh(self):
         """Takes in the events received since the last call; returns how many there were."""
@@ -128,6 +130,7 @@ class LiveSource:
         while self.arrivals and now - self.arrivals[0][0] > self.rate_window:
             self.arrivals.popleft()
 
+        self.dropped += max(0, len(self.history) + len(events) - self.history.maxlen)
         self.history.extend(events)
         return len(events)
 
@@ -190,5 +193,5 @@ def parse_address(text):
     host, _, port = text.rpartition(":")
     if not host:
         # no colon (or nothing before it): a bare number is a port, anything else a host
-        return (port, 6510) if not port.isdigit() else ("localhost", int(port))
+        return (port or "localhost", 6510) if not port.isdigit() else ("localhost", int(port))
     return host, int(port)

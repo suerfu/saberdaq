@@ -34,7 +34,7 @@ class ConstantFraction(Overlay):
 
         # last sample below the level before the peak; interpolate linearly to the next one
         below = np.nonzero(lead < level)[0]
-        if not len(below):
+        if not len(below) or below[-1] == ipeak:     # the peak itself below the level
             return None
         i = int(below[-1])
         y0, y1 = lead[i], lead[i + 1]

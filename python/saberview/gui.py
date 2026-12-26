@@ -79,8 +79,7 @@ class DataBrowser(ttk.Frame):
         "S|path"               a single file opened on its own (top level)
         "L|host:port"          a live connection (top level)
         "d|<root>|path"        a sub-folder, "f|<root>|path" a data file inside a folder
-                               (<root>: id of the opened folder for its direct children;
-                               sync() takes only its "R" below that level)
+                               (<root>: id "R|path" of the opened folder it is in)
         "<folder id>|…"        placeholder child that makes an unread folder expandable
     """
 
@@ -206,7 +205,10 @@ class DataBrowser(ttk.Frame):
         """Makes the children of folder node iid match the directory (sub-folders, then data
         files)."""
         kind, path = self.nodes[iid]
-        root = iid if kind == "root" else iid.split("|", 2)[1]     # part of the child ids
+        # id of the opened folder this one belongs to, part of the child ids: the item itself
+        # for an opened folder, else <root> in "d|<root>|path" (both <root> and path may
+        # contain '|', so cut the known path off the end)
+        root = iid if kind == "root" else iid[2:len(iid) - len(path) - 1]
 
         try:
             entries = sorted(os.scandir(path), key=lambda e: e.name.lower())
@@ -1021,7 +1023,9 @@ class App:
         if src is None:
             return
         if src.live:
-            src.refresh()
+            dropped = src.dropped
+            self.refresh_live()
+            k -= src.dropped - dropped      # k counted in the history before the refresh
 
         n = len(src)
         if n == 0:
@@ -1069,7 +1073,7 @@ class App:
         """Shows the last (newest) event."""
         if self.source is not None:
             if self.source.live:
-                self.source.refresh()
+                self.refresh_live()
             self.load(len(self.source) - 1)
 
     def goto(self, text):
@@ -1100,6 +1104,18 @@ class App:
         if (board, channel) in self.keys:
             self.select(self.keys.index((board, channel)))
 
+    def refresh_live(self):
+        """Takes in the new events of the live source. The history keeps only the last events,
+        so the ones that fell off its front shift the event shown (self.k) back. Returns the
+        number of new events."""
+        src = self.source
+        dropped = src.dropped
+        n = src.refresh()
+        if src.dropped != dropped:
+            self.k = max(0, self.k - (src.dropped - dropped))
+            self.event_var.set(str(self.k))
+        return n
+
     def on_follow(self):
         """The "follow live" switch was toggled: switching it on jumps to the newest event."""
         if self.follow.get():
@@ -1114,10 +1130,10 @@ class App:
             return
 
         if self.follow.get():
-            if src.refresh() or self.event is None:
+            if self.refresh_live() or self.event is None:
                 self.load(len(src) - 1)
         else:
-            src.refresh()
+            self.refresh_live()
 
         self.update_count()
         if self.event is not None and self.keys:

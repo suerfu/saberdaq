@@ -86,16 +86,19 @@ def get_waveform(filename, index=0, channel=0):
 
     # raise error if trying to access beyond the available number of events
     #
-    if index > file['/adc_0/'].attrs['nb_events']:
-        file.close()
+    if index >= max_evt:
+        if isinstance(filename, str):
+            file.close()        # only a file opened here
         raise Exception('Trying to access event index {} beyond number of events {}'.format(index, max_evt))
 
     event = 'event_{}'.format(index)
     data = np.array(file['adc_0'][event])
 
-    if channel > len(data[0, :]):
+    if channel >= len(data):      # data is [channel, sample]
+        if isinstance(filename, str):
+            file.close()
         raise Exception('Trying to access channel index {} beyond number of enabled channels {}'.format(
-            channel, len(data[0, :])))
+            channel, len(data)))
 
     if isinstance(filename, str):
         file.close()
